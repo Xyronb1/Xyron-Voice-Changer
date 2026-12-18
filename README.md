@@ -14,7 +14,7 @@ A free, open-source, studio-grade voice changer for Windows with formant-aware p
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-4fa3ff?style=flat-square)
 ![Python](https://img.shields.io/badge/python-3.12-ffc857?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-137%20passing-2ee6a8?style=flat-square)
-[![License: MIT](https://img.shields.io/badge/license-MIT-b57bff?style=flat-square)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b57bff?style=flat-square)](LICENSE)
 
 [**🌐 Website & live audio demo**](https://Xyronb1.github.io/Xyron-Voice-Changer/) ·
 [**⬇️ Download**](https://github.com/Xyronb1/Xyron-Voice-Changer/releases/latest) ·
@@ -647,7 +647,7 @@ impersonate real people, commit fraud, harass anyone, or break the rules of the 
 
 ## 📄 License
 
-Xyron Voice Changer is released under the [MIT License](LICENSE).
+Xyron Voice Changer is released under the [Apache License 2.0](LICENSE).
 VB-CABLE is © Vincent Burel and is **not** covered by this license; see its own `readme.txt`.
 
 <div align="center"><sub>Made with 💜 by Xyron, Claude &amp; mirac221</sub></div>

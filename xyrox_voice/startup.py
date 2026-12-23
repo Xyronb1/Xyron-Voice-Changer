@@ -1,4 +1,4 @@
-"""Açılış yardımcıları: tek kopya koruması, açık pencereyi öne getirme, açılış ekranını kapatma.
+"""Açılış yardımcıları: tek kopya koruması ve açık pencereyi öne getirme.
 
 Yavaş açılışta kullanıcı simgeye tekrar tıklayınca ikinci bir kopya açılıp ilkinin kısayollarını
 ve ses aygıtlarını kapmaya çalışıyordu. Artık ikinci tıklama yeni kopya açmaz, açık olanı öne getirir.
@@ -88,15 +88,3 @@ def wait_and_focus_existing_window(title_prefix: str, timeout: float = 20.0) -> 
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.5)
-
-
-def close_splash() -> None:
-    """PyInstaller açılış ekranını kapatır (sadece EXE'de vardır; kaynaktan çalışırken yok)."""
-    try:
-        import pyi_splash  # type: ignore[import-not-found]
-    except ImportError:
-        return
-    try:
-        pyi_splash.close()
-    except Exception:  # açılış ekranı zaten kapanmışsa uygulama yine açılsın
-        pass

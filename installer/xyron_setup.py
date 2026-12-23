@@ -27,7 +27,7 @@ from typing import Callable
 APP_NAME = "Xyron Voice Changer"
 APP_EXE = "Xyron Voice Changer.exe"
 PUBLISHER = "Xyron"
-VERSION = "1.3.0"
+VERSION = "2.0.0"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\XyronVoiceChanger"
 MUTEX_NAME = "Local\\Xyron.VoiceChanger.SingleInstance"
 # Yarıda kalan bir kurulumun geçici klasörü de "bizim" sayılsın diye ilk yazılan işaret dosyası.
@@ -289,15 +289,15 @@ def run_gui(payload: Path, target: Path) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    bg, card, text, muted, accent = "#0d0e18", "#151726", "#eef0ff", "#a3a8c7", "#7c5cff"
+    bg, card, text, muted, accent = "#000000", "#161616", "#ffffff", "#b4b4b4", "#ffffff"
     root = tk.Tk()
     root.title(f"{APP_NAME} {VERSION} Setup")
     root.configure(bg=bg)
     root.resizable(False, False)
     root.geometry("560x380")
+    files = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     try:
-        icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "icon.ico"
-        root.iconbitmap(str(icon))
+        root.iconbitmap(str(files / "icon.ico"))
     except tk.TclError:
         pass
 
@@ -306,12 +306,17 @@ def run_gui(payload: Path, target: Path) -> int:
     style.configure("X.Horizontal.TProgressbar", troughcolor=card, background=accent,
                     bordercolor=card, lightcolor=accent, darkcolor=accent)
 
-    tk.Label(root, text="XYRON", font=("Segoe UI", 26, "bold"), fg=text, bg=bg).place(x=32, y=24)
-    tk.Label(root, text="VOICE CHANGER  ·  SETUP", font=("Segoe UI Semibold", 10), fg="#9b82ff",
-             bg=bg).place(x=35, y=72)
+    try:
+        signature = tk.PhotoImage(master=root, file=str(files / "signature.png"))
+        logo = tk.Label(root, image=signature, bg=bg, borderwidth=0)
+        logo.image = signature      # type: ignore[attr-defined]  # Tk başvuruyu tutmaz
+    except tk.TclError:
+        logo = tk.Label(root, text="Xyron", font=("Segoe UI Light", 30), fg=text, bg=bg)
+    logo.place(x=28, y=22)
+    tk.Label(root, text="Voice Changer", font=("Segoe UI Light", 20), fg=text, bg=bg).place(x=222, y=26)
     tk.Label(root, text=f"Version {VERSION}. No administrator rights needed.\n"
-             "The app is installed for your Windows account and starts fast every time.",
-             font=("Segoe UI", 10), fg=muted, bg=bg, justify="left").place(x=32, y=104)
+             "Installed for your Windows account only.",
+             font=("Segoe UI", 10), fg=muted, bg=bg, justify="left").place(x=224, y=72)
 
     target_var = tk.StringVar(value=str(target))
     tk.Label(root, text="Install to", font=("Segoe UI Semibold", 10), fg=text, bg=bg).place(x=32, y=160)
@@ -324,7 +329,7 @@ def run_gui(payload: Path, target: Path) -> int:
             target_var.set(str(Path(chosen) / APP_NAME))
 
     tk.Button(root, text="Change…", command=browse, font=("Segoe UI", 9), bg=card, fg=text,
-              activebackground="#202442", activeforeground=text, relief="flat").place(x=462, y=184, height=28, width=66)
+              activebackground="#2a2a2a", activeforeground=text, relief="flat").place(x=462, y=184, height=28, width=66)
 
     desktop_var, launch_var = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
     for i, (label, var) in enumerate((("Create a desktop shortcut", desktop_var),
@@ -373,11 +378,11 @@ def run_gui(payload: Path, target: Path) -> int:
         threading.Thread(target=worker, args=(opts,), daemon=True).start()
 
     install_btn = tk.Button(root, text="Install", command=start, font=("Segoe UI Semibold", 11),
-                            bg=accent, fg="white", activebackground="#8a6dff", activeforeground="white",
+                            bg=accent, fg="black", activebackground="#d0d0d0", activeforeground="black",
                             relief="flat")
     install_btn.place(x=408, y=330, width=120, height=34)
     tk.Button(root, text="Cancel", command=root.destroy, font=("Segoe UI", 10), bg=card, fg=text,
-              activebackground="#202442", activeforeground=text, relief="flat").place(x=318, y=330, width=80, height=34)
+              activebackground="#2a2a2a", activeforeground=text, relief="flat").place(x=318, y=330, width=80, height=34)
     root.mainloop()
     return EXIT_OK
 

@@ -38,14 +38,16 @@ class AppConfig:
     cable: str = ""
     monitor: str = ""
     monitor_on: bool = False
-    quality: str = "studio"
-    preset: str = "m_clean"
-    params: dict[str, float] = field(default_factory=dict)
+    quality: str = "auto"
+    device: str = "cpu"  # "gpu" sadece kullanıcı açınca
+    speaker_f0: float = 125.0  # öğrenilen konuşma perdesi (Hz)
+    preset: str = "f_natural"
+    params: dict[str, Any] = field(default_factory=dict)
     hotkey_enabled: bool = True
     language: str = ""  # boş = sistem dilini kullan (i18n.resolve_language)
 
     @classmethod
-    def load(cls, path: Path) -> "AppConfig":
+    def load(cls, path: Path) -> AppConfig:
         try:
             raw: Any = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -61,6 +63,11 @@ class AppConfig:
                     value = bool(value)
                 elif isinstance(default, str):
                     value = str(value)
+                elif isinstance(default, float):
+                    try:
+                        value = min(400.0, max(60.0, float(value)))
+                    except (TypeError, ValueError):
+                        continue
                 elif isinstance(default, dict) and not isinstance(value, dict):
                     continue
                 setattr(cfg, f.name, value)

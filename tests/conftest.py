@@ -22,6 +22,24 @@ def harmonic_voice(f0: float, seconds: float = 1.5, sr: int = SR) -> np.ndarray:
     return (0.3 * sig / np.max(np.abs(sig))).astype(np.float32)
 
 
+def speech_like(f0: float, seconds: float = 2.0) -> np.ndarray:
+    """Hece hece açılıp kapanan, perdesi gezinen sentetik ünlüler (ağlar bunu konuşma sayar)."""
+    t = np.arange(int(SR * seconds)) / SR
+    phase = 2 * np.pi * np.cumsum(f0 * (1 + 0.06 * np.sin(2 * np.pi * 0.9 * t))) / SR
+    formants = ((700, 1200, 2600), (300, 2200, 2900), (450, 800, 2500))
+    out = np.zeros_like(t)
+    for i, (f1, f2, f3) in enumerate(formants):
+        part = np.zeros_like(t)
+        for h in range(1, int(8000 / f0)):
+            f = f0 * h
+            part += (np.exp(-((f - f1) / 110) ** 2) + 0.5 * np.exp(-((f - f2) / 160) ** 2)
+                     + 0.25 * np.exp(-((f - f3) / 220) ** 2) + 0.004) * np.sin(h * phase)
+        out += part * (np.floor(t / 0.24) % 3 == i)
+    envelope = np.clip(1.6 * np.abs(np.sin(np.pi * t / 0.24)) ** 0.7, 0, 1)
+    out *= envelope
+    return (0.4 * out / np.max(np.abs(out))).astype(np.float32)
+
+
 def estimate_f0(x: np.ndarray, sr: int = SR) -> float:
     x = x[sr // 2:sr // 2 + 8192].astype(np.float64)
     x = x - x.mean()

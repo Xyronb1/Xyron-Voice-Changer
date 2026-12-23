@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xyron Voice Changer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="booting waiting">
+<aside class="voices">
+  <img class="mark" src="signature.png" alt="Xyron Voice Changer" width="990" height="645" draggable="false">
+  <input id="search" type="search" autocomplete="off" spellcheck="false" data-ph="Ses ara">
+  <nav id="list"><i id="cursor"></i></nav>
+</aside>
+
+<main>
+  <header>
+    <p id="status" role="status"></p>
+    <button id="lang" class="text"></button>
+    <button id="openSettings" class="text" data-t="Bağlantı"></button>
+  </header>
+
+  <section class="stage">
+    <h1 id="name" class="script" aria-live="polite"></h1>
+    <canvas id="line" aria-hidden="true"></canvas>
+    <p id="desc"></p>
+    <div class="actions">
+      <button id="power"><span></span></button>
+      <button class="toggle" data-toggle="monitor" data-t="Kendimi duy"></button>
+      <button class="toggle" data-toggle="muted" data-t="Sustur"></button>
+      <button class="toggle" data-toggle="bypass" data-t="Ham ses"></button>
+      <button id="test" class="text" data-t="Kaydet ve dinle"></button>
+    </div>
+    <div id="noCable" hidden>
+      <span data-t="VB-Cable kurulu değil: Discord ve oyunlar değişen sesini duyamaz."></span>
+      <button class="text" data-act="cable" data-t="Kur"></button>
+    </div>
+  </section>
+
+  <section class="tune">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <form id="saveForm">
+      <button type="button" id="reset" class="text" data-t="Sıfırla"></button>
+      <input id="saveName" maxlength="40" autocomplete="off" data-ph="Sesine bir ad ver">
+      <button id="save" class="text" data-t="Ses olarak kaydet"></button>
+    </form>
+    <div id="rows"></div>
+  </section>
+</main>
+
+<div id="veil"></div>
+<aside id="settings" aria-hidden="true" inert>
+  <header><h2 data-t="Bağlantı"></h2><button id="closeSettings" class="text" data-t="Kapat"></button></header>
+  <label><span data-t="Mikrofon"></span><select data-device="mic"></select></label>
+  <label><span data-t="Sanal mikrofon"></span><select data-device="cable"></select>
+    <small data-t="Discord’da ya da oyunda mikrofon olarak “CABLE Output” seç."></small></label>
+  <label><span data-t="Kulaklık"></span><select data-device="monitor"></select></label>
+  <label><span data-t="Ses sistemi"></span><select data-device="api"></select></label>
+  <button class="text" data-act="refresh" data-t="Aygıtları yenile"></button>
+  <hr>
+  <label><span data-t="Gecikme ve kalite"></span><select id="quality"></select></label>
+  <div class="row"><span data-t="Ekran kartını kullan"></span><button class="switch" id="gpu" role="switch"></button></div>
+  <small data-t="Deneysel, henüz yeterince denenmedi. Gecikmeyi düşürebilir ama bazı sürücülerde bilgisayarı dondurabilir; açmadan önce işlerini kaydet."></small>
+  <hr>
+  <div class="row"><span data-t="Ses dosyası dönüştür"></span><button class="text" data-act="convert" data-t="Dosya seç"></button></div>
+  <hr>
+  <dl id="hotkeys"></dl>
+  <p id="version"></p>
+</aside>
+<div id="toast" role="alert"></div>
+<script src="app.js"></script>
+</body>
+</html>

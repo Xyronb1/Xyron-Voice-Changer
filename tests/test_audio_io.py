@@ -1,6 +1,6 @@
 import numpy as np
 
-from xyrox_voice.audio_io import AdaptiveReader, RingBuffer, db_to_meter
+from xyrox_voice.audio_io import BurstReader, RingBuffer, db_to_meter
 
 
 def test_ring_buffer_wraps_and_preserves_order():
@@ -23,54 +23,36 @@ def test_ring_buffer_drops_oldest_on_overflow():
     assert rb.dropped == 3
 
 
-def test_adaptive_reader_waits_for_prefill_then_plays():
-    rb = RingBuffer(48000)
-    reader = AdaptiveReader(rb, target=1000)
-    rb.write(np.ones(500, np.float32))
-    assert not reader.read(256).any()
-    rb.write(np.ones(600, np.float32))
-    out = reader.read(256)
-    assert out[0] == 0.0 and out[-1] == 1.0  # yumuşak başlangıç (fade-in)
-
-
-def test_adaptive_reader_absorbs_clock_drift():
-    """Üretici %0.3 hızlı: doluluk sınırsız büyümemeli, kesinti olmamalı."""
-    rb = RingBuffer(48000)
-    reader = AdaptiveReader(rb, target=1024)
-    produced, carry = 0.0, 0.0
+def test_burst_reader_plays_without_gaps_and_absorbs_drift():
+    """Üretici 200 ms'lik parçalar verir ve %0.2 hızlıdır: kesinti yok, birikme yok."""
+    ring = RingBuffer(96000)
+    reader = BurstReader(ring, margin=960)
+    reader.burst = 9600
     fills = []
-    for _ in range(4000):
-        carry += 480 * 1.003
-        n = int(carry)
-        carry -= n
-        rb.write(np.full(n, 0.5, np.float32))
-        produced += n
-        reader.read(480)
-        fills.append(rb.available)
+    for i in range(6000):
+        if i % 20 == 0:
+            ring.write(np.full(9619, 0.5, np.float32))
+        out = reader.read(480)
+        fills.append(ring.available)
     assert reader.underruns == 0
-    assert max(fills[-500:]) < 3 * 1024
+    assert out[-1] == 0.5
+    assert max(fills[-500:]) < 9619 + 4 * 960
 
 
-def test_adaptive_reader_underrun_fades_out():
-    rb = RingBuffer(48000)
-    reader = AdaptiveReader(rb, target=512)
-    rb.write(np.ones(1024, np.float32))
-    reader.read(480)
-    out = reader.read(1024)  # elde ~544 örnek var: boşalma
-    assert reader.underruns == 1
-    assert out[-1] == 0.0
-    assert reader.target > 512  # hedef büyüdü
+def test_burst_reader_underrun_fades_and_grows_margin():
+    ring = RingBuffer(48000)
+    reader = BurstReader(ring, margin=480)
+    ring.write(np.ones(1500, np.float32))
+    while not reader.read(480).any():
+        pass
+    out = reader.read(4800)
+    assert reader.underruns == 1 and out[-1] == 0.0
+    assert reader.margin > 480
 
 
-def test_adaptive_reader_handles_large_device_blocks():
-    """MME benzeri 4410 örneklik bloklarda hedef otomatik büyür, sürekli boşalma olmaz."""
-    rb = RingBuffer(48000)
-    reader = AdaptiveReader(rb, target=768)
-    for _ in range(200):
-        rb.write(np.full(4410, 0.5, np.float32))
-        reader.read(4410)
-    assert reader.target >= 2 * 4410
-    assert reader.underruns <= 1
+def test_scope_has_requested_length():
+    ring = RingBuffer(48000)
+    assert BurstReader(ring).recent(128).shape == (128,)
 
 
 def test_config_language_field_roundtrip(tmp_path):

@@ -90,7 +90,7 @@ def test_cli_uses_saved_language(isolated_appdata, capsys):
     folder.mkdir()
     (folder / "settings.json").write_text(json.dumps({"language": "en"}), encoding="utf-8")
     assert main.main(["--list-presets"]) == 0
-    assert "Studio Male" in capsys.readouterr().out
+    assert "Natural Male" in capsys.readouterr().out
 
 
 def test_cli_errors_in_english(tmp_path, capsys):

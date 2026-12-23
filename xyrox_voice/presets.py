@@ -11,14 +11,8 @@ from typing import Any
 from .i18n import tr
 from .params import VoiceParams
 
-CATEGORIES = ("Kadın", "Erkek", "Karakter", "Efekt", "Benim")
-CATEGORY_COLORS = {
-    "Kadın": "#FF6FB5",
-    "Erkek": "#4FA3FF",
-    "Karakter": "#B57BFF",
-    "Efekt": "#2EE6A8",
-    "Benim": "#FFC857",
-}
+CATEGORIES = ("Kadın", "Erkek", "Çocuk", "Karakter", "Efekt", "Benim")
+OWN_CATEGORY = "Benim"
 
 
 @dataclass(frozen=True)
@@ -26,175 +20,108 @@ class Preset:
     key: str
     name: str
     category: str
-    icon: str
     desc: str
     params: VoiceParams = field(default_factory=VoiceParams)
     builtin: bool = True
 
 
-def _p(**kw: float) -> VoiceParams:
-    return VoiceParams.from_dict(kw)
+def _p(voice: str = "", **values: float) -> VoiceParams:
+    return VoiceParams.from_dict({"voice": voice, **values})
 
 
-# Değerler ~120 Hz perdeli bir erkek konuşma sesi baz alınarak ayarlandı (dsp.REFERENCE_F0).
-# Kadın/çocuk profillerinde "otomatik perde" açık: konuşanın kendi perdesi ölçülür ve kaydırma
-# ona göre düzeltilir, böylece ince ya da kalın sesli herkes aynı hedef sese ulaşır.
-# Tonlama > 1, kadın ve çocuk konuşmasının daha hareketli melodisini taklit eder.
+# Kimlik (kadın/erkek/çocuk) tamamen `voice`'tan gelir; EQ ve dinamik sadece cilasıdır.
 _BUILTIN: list[Preset] = [
     # ------------------------------------------------------------- Kadın
-    Preset("f_natural", "Doğal Kadın", "Kadın", "🌸",
-           "Gerçekçi günlük kadın sesi: perde, tını ve temel ton birlikte değişir",
-           _p(pitch=9.0, formant=2.8, h1=6.0, auto_pitch=1.0, intonation=1.3, denoise=0.3,
-              breath=0.06, deess=0.4, hpf=100, presence=1.5, comp=0.45)),
-    Preset("f_young", "Genç Kız", "Kadın", "🎀",
-           "Enerjik, parlak ve tatlı genç kız tonu",
-           _p(pitch=10.5, formant=3.2, h1=5.0, auto_pitch=1.0, intonation=1.4, denoise=0.3,
-              breath=0.05, deess=0.4, hpf=110, presence=2.0, comp=0.45)),
-    Preset("f_mature", "Olgun Kadın", "Kadın", "👠",
-           "Tok, zarif ve güven veren olgun kadın sesi",
-           _p(pitch=8.0, formant=2.5, h1=7.0, auto_pitch=1.0, intonation=1.2, denoise=0.3,
-              breath=0.05, deess=0.35, hpf=90, body=1.0, presence=1.5, comp=0.5)),
-    Preset("f_velvet", "Kadife Kadın", "Kadın", "🍷",
-           "Hafif buğulu, nefesli ve yumuşak kadın tonu",
-           _p(pitch=8.0, formant=2.6, h1=8.0, auto_pitch=1.0, intonation=1.2, denoise=0.3,
-              breath=0.15, deess=0.45, hpf=90, body=1.0, presence=0.5, comp=0.55,
-              reverb=0.05, room=0.3)),
-    Preset("f_anime", "Anime Kızı", "Kadın", "🎌",
-           "Çok parlak, sevimli anime karakter sesi",
-           _p(pitch=12.0, formant=4.5, h1=4.0, auto_pitch=1.0, intonation=1.6, denoise=0.3,
-              breath=0.03, deess=0.45, hpf=150, presence=2.0, air=0.5, comp=0.5)),
-    Preset("f_announcer", "Spiker Kadın", "Kadın", "🎙️",
-           "Yayın kalitesinde, kompresörlü net kadın spiker",
-           _p(pitch=8.5, formant=2.7, h1=5.0, auto_pitch=1.0, intonation=1.15, denoise=0.35,
-              deess=0.45, hpf=110, presence=2.5, air=0.5, comp=0.75)),
-    Preset("f_whisper", "Fısıltı (ASMR)", "Kadın", "🤫",
-           "Yakın mikrofon hissi veren yumuşak kadın fısıltısı",
-           _p(pitch=8.0, formant=2.8, auto_pitch=1.0, denoise=0.4, whisper=0.85, breath=0.2,
-              deess=0.5, hpf=150, presence=2.0, air=1.0, comp=0.6, reverb=0.05, room=0.2,
-              volume=3.0)),
-    Preset("f_girl", "Küçük Kız", "Kadın", "🧸",
-           "Çocuksu, ince ve masum kız çocuğu sesi",
-           _p(pitch=12.0, formant=4.5, h1=4.0, auto_pitch=1.0, intonation=1.5, denoise=0.3,
-              breath=0.03, deess=0.45, hpf=160, presence=1.5, air=0.5, comp=0.45)),
+    Preset("f_natural", "Doğal Kadın", "Kadın", "Günlük konuşan, sıcak ve sıradan bir kadın",
+           _p("dogal_kadin", hpf=90, presence=1.0)),
+    Preset("f_young", "Genç Kız", "Kadın", "Yirmilerinde, hareketli ve parlak",
+           _p("genc_kadin", intonation=1.15, hpf=110, presence=1.0, air=0.5)),
+    Preset("f_mature", "Olgun Kadın", "Kadın", "Tok, sakin ve güven veren",
+           _p("olgun_kadin", hpf=80, bass=1.0)),
+    Preset("f_velvet", "Kadife", "Kadın", "Yakın mikrofonda yumuşacık bir gece sesi",
+           _p("kadife_kadin", intonation=0.9, hpf=80, bass=1.5, body=1.0, presence=-1.0, comp=0.55)),
+    Preset("f_announcer", "Spiker Kadın", "Kadın", "Net, ölçülü, yayına hazır",
+           _p("spiker_kadin", hpf=100, presence=2.5, air=1.0, comp=0.65)),
+    Preset("f_whisper", "Kadın Fısıltısı", "Kadın", "Ses telleri kapalı, gerçek fısıltı",
+           _p("dogal_kadin", whisper=1, hpf=150, presence=1.0, comp=0.6, volume=2.0)),
     # ------------------------------------------------------------- Erkek
-    Preset("m_clean", "Stüdyo Erkek", "Erkek", "🎧",
-           "Kendi sesin, ama stüdyo kalitesinde: gürültüsüz, net, dolgun",
-           _p(denoise=0.55, deess=0.35, hpf=75, bass=1.5, body=-1.0, presence=2.0,
-              air=1.5, comp=0.6)),
-    Preset("m_deep", "Kalın Erkek", "Erkek", "🗿",
-           "Tok, güçlü ve dolgun bariton erkek sesi",
-           _p(pitch=-3.0, formant=-1.5, denoise=0.5, deess=0.2, hpf=60, bass=3.0,
-              body=1.5, presence=1.0, air=0.5, comp=0.6)),
-    Preset("m_bass", "Derin Bas", "Erkek", "🐻",
-           "Çok kalın, yerden gelen derin bas ses",
-           _p(pitch=-5.0, formant=-2.6, denoise=0.5, deess=0.15, hpf=45, bass=4.5,
-              body=1.0, presence=1.5, comp=0.65)),
-    Preset("m_radio", "Radyo DJ", "Erkek", "📻",
-           "Gece FM programcısı: yakın, sıcak ve kompresörlü",
-           _p(pitch=-1.5, formant=-0.8, denoise=0.55, deess=0.4, hpf=60, bass=4.0,
-              body=0.5, presence=3.0, air=2.0, comp=0.85)),
-    Preset("m_trailer", "Fragman Sesi", "Erkek", "🎬",
-           "Sinema fragmanı anlatıcısı gibi devasa ve sinematik",
-           _p(pitch=-6.0, formant=-3.0, denoise=0.55, deess=0.2, hpf=40, bass=5.0,
-              presence=2.0, comp=0.75, reverb=0.16, room=0.75)),
-    Preset("m_young", "Genç Erkek", "Erkek", "🧢",
-           "Daha genç, enerjik delikanlı sesi",
-           _p(pitch=2.5, formant=1.0, auto_pitch=1.0, intonation=1.1, denoise=0.5, deess=0.35,
-              hpf=90, presence=1.5, air=0.5, comp=0.5)),
-    Preset("m_old", "Yaşlı Adam", "Erkek", "👴",
-           "Titrek, nefesli ve yorgun yaşlı adam sesi",
-           _p(pitch=-1.5, formant=-0.8, denoise=0.5, breath=0.18, vibrato=0.28,
-              vibrato_rate=6.0, deess=0.3, hpf=110, lpf=7500, presence=-1.0, comp=0.5)),
-    Preset("m_from_female", "Kadından Erkeğe", "Erkek", "🔁",
-           "Kadın sesini inandırıcı bir erkek sesine çevirir",
-           _p(pitch=-1.5, formant=-2.6, auto_pitch=1.0, intonation=0.85, denoise=0.5,
-              deess=0.3, hpf=60, bass=3.0, body=1.0, presence=1.0, comp=0.6)),
+    Preset("m_natural", "Doğal Erkek", "Erkek", "Günlük konuşan sıradan bir adam",
+           _p("dogal_erkek", hpf=70, presence=1.0)),
+    Preset("m_young", "Genç Erkek", "Erkek", "Yirmilerinde, enerjik ve açık",
+           _p("genc_erkek", intonation=1.1, hpf=85, presence=1.0)),
+    Preset("m_deep", "Kalın Erkek", "Erkek", "Göğüsten gelen dolgun bariton",
+           _p("kalin_erkek", hpf=55, bass=2.0, presence=1.0, comp=0.5)),
+    Preset("m_bass", "Derin Bas", "Erkek", "Yerden gelen, çok kalın bir ses",
+           _p("bas_erkek", intonation=0.9, hpf=45, bass=2.5, presence=1.5, comp=0.55)),
+    Preset("m_radio", "Radyo DJ", "Erkek", "Gece yayını: yakın, sıcak, sıkı",
+           _p("radyo_erkek", hpf=55, bass=3.0, presence=2.5, air=1.5, comp=0.8, volume=2.0)),
+    Preset("m_trailer", "Fragman Sesi", "Erkek", "Sinema fragmanı anlatıcısı",
+           _p("bas_erkek", pitch=-1.5, size=-0.05, intonation=0.8, hpf=40, bass=4.0, presence=2.0,
+              comp=0.75, reverb=0.16, room=0.75, volume=-4.0)),
+    Preset("m_old", "Yaşlı Adam", "Erkek", "Hafif titreyen, yorgun bir dede",
+           _p("yasli_erkek", vibrato=0.35, vibrato_rate=5.2, hpf=120, lpf=9000, body=-1.0)),
+    # ------------------------------------------------------------- Çocuk
+    Preset("k_girl", "Küçük Kız", "Çocuk", "Altı yedi yaşlarında bir kız",
+           _p("kiz_cocuk", intonation=1.2, hpf=150)),
+    Preset("k_boy", "Küçük Oğlan", "Çocuk", "Okul bahçesinden bir oğlan",
+           _p("erkek_cocuk", intonation=1.15, hpf=140)),
+    Preset("k_toddler", "Minik", "Çocuk", "Yeni konuşmaya başlamış",
+           _p("minik", intonation=1.25, hpf=180)),
+    Preset("k_teen", "Ergen", "Çocuk", "Sesi yeni çatallanan on dört yaş",
+           _p("ergen", intonation=1.1, hpf=100, presence=0.5)),
     # ------------------------------------------------------------- Karakter
-    Preset("c_robot", "Robot", "Karakter", "🤖",
-           "Klasik metalik, tek perdeli robot",
-           _p(robot=1.0, robot_hz=105, denoise=0.6, hpf=120, presence=3.0, phaser=0.2,
-              comp=0.6)),
-    Preset("c_ai", "Yapay Zekâ", "Karakter", "💠",
-           "Sakin ve kusursuz yapay zekâ asistanı",
-           _p(pitch=3.0, formant=1.5, robot=0.35, robot_hz=190, denoise=0.6, deess=0.5,
-              hpf=130, presence=2.0, air=3.0, chorus=0.25, comp=0.6, reverb=0.1, room=0.35)),
-    Preset("c_cyborg", "Siborg", "Karakter", "🦾",
-           "Yarı insan yarı makine, sert ve dijital",
-           _p(pitch=-2.0, formant=-1.0, robot=0.55, robot_hz=85, denoise=0.6, hpf=90,
-              bitcrush=11, chorus=0.3, presence=2.0, comp=0.65)),
-    Preset("c_demon", "Şeytan", "Karakter", "😈",
-           "Alt oktav katmanlı, boğuk ve korkutucu iblis",
-           _p(pitch=-6.0, formant=-3.5, layer_pitch=-12, layer_mix=0.55, denoise=0.6,
-              hpf=40, bass=4.0, drive=7.0, reverb=0.25, room=0.6, comp=0.7)),
-    Preset("c_giant", "Dev", "Karakter", "🏔️",
-           "Mağarada yaşayan devasa yaratık",
-           _p(pitch=-8.0, formant=-4.5, denoise=0.6, hpf=35, bass=4.0, body=2.0,
-              reverb=0.32, room=0.85, comp=0.65)),
-    Preset("c_monster", "Canavar", "Karakter", "👹",
-           "Hırıltılı, vahşi ork/canavar sesi",
-           _p(pitch=-5.0, formant=-1.0, layer_pitch=-7, layer_mix=0.35, denoise=0.6,
-              hpf=50, drive=12.0, bass=3.0, presence=2.0, comp=0.7, reverb=0.1)),
-    Preset("c_dark_lord", "Karanlık Lord", "Karakter", "🌑",
-           "Maskeli, metalik ve otoriter kötü karakter",
-           _p(pitch=-4.0, formant=-2.0, denoise=0.6, hpf=60, lpf=4800, bass=3.0,
-              drive=4.0, chorus=0.15, comp=0.75, reverb=0.12, room=0.45)),
-    Preset("c_alien", "Uzaylı", "Karakter", "👽",
-           "Uyumsuz formantlı, dalgalanan uzaylı sesi",
-           _p(pitch=3.0, formant=-2.5, layer_pitch=7, layer_mix=0.3, robot=0.2,
-              robot_hz=160, denoise=0.6, phaser=0.5, chorus=0.25, comp=0.5)),
-    Preset("c_ghost", "Hayalet", "Karakter", "👻",
-           "Fısıltılı, uzak ve ürpertici hayalet",
-           _p(pitch=2.0, formant=0.5, whisper=0.6, denoise=0.6, hpf=160, phaser=0.35,
-              delay=0.3, delay_time=0.32, delay_feedback=0.35, reverb=0.5, room=0.9,
-              comp=0.5)),
-    Preset("c_chipmunk", "Sincap", "Karakter", "🐿️",
-           "Helyum çekmiş gibi komik sincap sesi",
-           _p(pitch=10.0, formant=10.0, denoise=0.55, deess=0.5, hpf=200, comp=0.5)),
-    Preset("c_child", "Çocuk", "Karakter", "🧒",
-           "Okul çağındaki küçük çocuk sesi",
-           _p(pitch=10.5, formant=4.0, h1=4.0, auto_pitch=1.0, intonation=1.4, denoise=0.55,
-              deess=0.5, hpf=160, bass=-2.0, presence=1.5, comp=0.5)),
-    Preset("c_hacker", "Anonim Hacker", "Karakter", "🕶️",
-           "Kimliği gizlenmiş, dijital bozulmalı anonim ses",
-           _p(pitch=-4.0, formant=-2.0, robot=0.3, robot_hz=95, denoise=0.6, hpf=180,
-              lpf=5000, bitcrush=10, chorus=0.3, comp=0.7)),
-    Preset("c_static_deep", "Karıncalı Kalın Ses", "Karakter", "📺",
-           "Kimlik gizleyen röportajlardaki gibi: cızırtılı ve kalın",
-           _p(pitch=-5.0, formant=-2.5, whisper=0.18, denoise=0.5, hpf=70, lpf=6500, bass=3.0,
-              presence=2.0, drive=8.0, bitcrush=8, comp=0.7)),
-    # ------------------------------------------------------------- Efekt
-    Preset("e_phone", "Telefon", "Efekt", "☎️",
-           "Eski hat telefon görüşmesi",
-           _p(denoise=0.5, hpf=400, lpf=3400, drive=5.0, presence=4.0, comp=0.7)),
-    Preset("e_radio", "Telsiz", "Efekt", "📡",
-           "Taktik askeri telsiz, cızırtılı ve sıkışık",
-           _p(denoise=0.5, gate_db=-50, hpf=500, lpf=3000, drive=12.0, bitcrush=9,
-              presence=5.0, comp=0.8)),
-    Preset("e_megaphone", "Megafon", "Efekt", "📢",
-           "Sokak megafonu, sert ve yüksek",
-           _p(denoise=0.5, hpf=600, lpf=4200, drive=14.0, presence=6.0, comp=0.8)),
-    Preset("e_cave", "Mağara", "Efekt", "🕳️",
-           "Taş duvarlardan dönen yankı",
-           _p(denoise=0.5, delay=0.35, delay_time=0.28, delay_feedback=0.35, reverb=0.45,
-              room=0.9, comp=0.5)),
-    Preset("e_hall", "Konser Salonu", "Efekt", "🏛️",
-           "Büyük salonda konuşma, geniş ve görkemli",
-           _p(denoise=0.5, reverb=0.4, room=0.8, presence=1.0, comp=0.5)),
-    Preset("e_underwater", "Su Altı", "Efekt", "🌊",
-           "Suyun altından gelen boğuk ses",
-           _p(denoise=0.5, lpf=900, chorus=0.6, phaser=0.4, bass=3.0, comp=0.5)),
-    Preset("e_choir", "Koro", "Efekt", "🎶",
-           "Arkada oktav katmanlı kalabalık koro",
-           _p(denoise=0.5, layer_pitch=12, layer_mix=0.35, chorus=0.6, reverb=0.3,
-              room=0.7, comp=0.55)),
-    Preset("e_old_radio", "Eski Radyo", "Efekt", "📼",
-           "1940'lar radyo yayını",
-           _p(denoise=0.5, hpf=300, lpf=4500, bitcrush=10, drive=6.0, presence=3.0,
-              comp=0.7)),
+    Preset("c_anime", "Anime Kızı", "Karakter", "Abartılı, tatlı ve çok canlı",
+           _p("anime", intonation=1.45, hpf=150, presence=1.5, air=1.0)),
+    Preset("c_ai", "Asistan", "Karakter", "Kusursuz sakin, hafif cam gibi",
+           _p("asistan", intonation=0.55, hpf=120, presence=2.0, air=2.0, chorus=0.18, comp=0.6,
+              volume=-4.0, reverb=0.08, room=0.3)),
+    Preset("c_robot", "Robot", "Karakter", "Tek perdede konuşan metal kutu",
+           _p("robot", intonation=0, hpf=140, presence=3.0, phaser=0.35, chorus=0.35, bitcrush=11,
+              comp=0.6, volume=2.0)),
+    Preset("c_demon", "Şeytan", "Karakter", "Boğazdan gelen, karanlık ve yanık",
+           _p("iblis", intonation=0.85, hpf=40, bass=3.0, drive=8.0, chorus=0.15, reverb=0.22,
+              room=0.65, comp=0.7, volume=-5.0)),
+    Preset("c_giant", "Dev", "Karakter", "Mağara ağzından konuşan devasa yaratık",
+           _p("dev", intonation=0.8, hpf=35, bass=3.0, body=1.0, reverb=0.28, room=0.85, comp=0.6, volume=-5.0)),
+    Preset("c_dark_lord", "Karanlık Lord", "Karakter", "Maskenin ardından gelen otorite",
+           _p("lord", intonation=0.75, hpf=70, lpf=5200, bass=2.5, drive=3.0, chorus=0.12, comp=0.75,
+              reverb=0.12, room=0.45, volume=-4.0)),
+    Preset("c_alien", "Uzaylı", "Karakter", "İnsana benzeyen ama insan olmayan",
+           _p("uzayli", intonation=1.5, hpf=120, phaser=0.5, chorus=0.25, vibrato=0.5,
+              vibrato_rate=3.0)),
+    Preset("c_ghost", "Hayalet", "Karakter", "Uzak, soluk ve nefesten ibaret",
+           _p("kadife_kadin", whisper=1, hpf=200, phaser=0.3, delay=0.3, delay_time=0.32,
+              delay_feedback=0.35, reverb=0.5, room=0.9, volume=1.0)),
+    Preset("c_chipmunk", "Sincap", "Karakter", "Helyum balonu yutmuş gibi",
+           _p("sincap", intonation=1.2, hpf=220)),
+    Preset("c_hacker", "Kimliksiz", "Karakter", "Röportajlardaki gizli tanık",
+           _p("lord", pitch=-1, intonation=0.5, hpf=150, lpf=4800, bitcrush=9, drive=5.0,
+              chorus=0.2, comp=0.7, volume=2.0)),
+    # ------------------------------------------------------------- Efekt (kendi sesin)
+    Preset("m_clean", "Kendi Sesim", "Efekt", "Dönüştürme yok; sadece stüdyo cilası, en düşük gecikme",
+           _p(hpf=75, bass=1.0, body=-1.0, presence=2.0, air=1.5, comp=0.55)),
+    Preset("e_phone", "Telefon", "Efekt", "Eski sabit hat",
+           _p(hpf=400, lpf=3400, drive=5.0, presence=4.0, comp=0.7)),
+    Preset("e_radio", "Telsiz", "Efekt", "Cızırtılı ve sıkışık saha telsizi",
+           _p(hpf=500, lpf=3000, drive=12.0, bitcrush=9, presence=5.0, comp=0.8)),
+    Preset("e_megaphone", "Megafon", "Efekt", "Sokakta bağıran sert megafon",
+           _p(hpf=600, lpf=4200, drive=14.0, presence=6.0, comp=0.8)),
+    Preset("e_cave", "Mağara", "Efekt", "Taş duvarlardan dönen yankı",
+           _p(delay=0.35, delay_time=0.28, delay_feedback=0.35, reverb=0.45, room=0.9, comp=0.5)),
+    Preset("e_hall", "Konser Salonu", "Efekt", "Geniş ve görkemli bir salon",
+           _p(reverb=0.4, room=0.8, presence=1.0, comp=0.5)),
+    Preset("e_underwater", "Su Altı", "Efekt", "Suyun altından gelen boğuk ses",
+           _p(lpf=1000, chorus=0.6, phaser=0.4, bass=3.0, comp=0.5)),
+    Preset("e_old_radio", "Eski Radyo", "Efekt", "1940'lardan bir yayın",
+           _p(hpf=300, lpf=4500, bitcrush=10, drive=6.0, presence=3.0, comp=0.7)),
 ]
 
 BUILTIN_PRESETS: dict[str, Preset] = {p.key: p for p in _BUILTIN}
-DEFAULT_PRESET_KEY = "m_clean"
+DEFAULT_PRESET_KEY = "f_natural"
+# 1.x sürümündeki anahtarlar: kayıtlı ayar ve CLI komutları çalışmaya devam etsin.
+RENAMED_PRESETS = {"f_girl": "k_girl", "c_child": "k_boy", "f_anime": "c_anime",
+                   "m_from_female": "m_natural", "c_cyborg": "c_robot", "c_monster": "c_demon",
+                   "c_static_deep": "c_hacker", "e_choir": "e_hall"}
 
 
 def slugify(name: str) -> str:
@@ -232,14 +159,14 @@ class PresetStore:
             return None
         name = str(item["name"])[:40]
         key = "u_" + slugify(str(item.get("key", name)).removeprefix("u_"))
-        return Preset(key=key, name=name, category="Benim", icon=str(item.get("icon", "⭐"))[:2],
+        return Preset(key=key, name=name, category=OWN_CATEGORY,
                       desc=str(item.get("desc", "Kendi kaydettiğin profil"))[:80],
                       params=VoiceParams.from_dict(item.get("params")), builtin=False)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"version": 1, "presets": [
-            {"key": p.key, "name": p.name, "icon": p.icon, "desc": p.desc,
+        data = {"version": 2, "presets": [
+            {"key": p.key, "name": p.name, "desc": p.desc,
              "params": p.params.to_dict()} for p in self.user.values()]}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -247,7 +174,7 @@ class PresetStore:
 
     def add(self, name: str, params: VoiceParams, desc: str = "") -> Preset:
         name = name.strip()[:40] or "Profilim"
-        preset = Preset(key="u_" + slugify(name), name=name, category="Benim", icon="⭐",
+        preset = Preset(key="u_" + slugify(name), name=name, category=OWN_CATEGORY,
                         desc=desc or "Kendi kaydettiğin profil", params=params, builtin=False)
         self.user[preset.key] = preset
         self.save()
@@ -266,4 +193,5 @@ class PresetStore:
         return merged
 
     def get(self, key: str) -> Preset | None:
-        return self.all().get(key)
+        presets = self.all()
+        return presets.get(key) or presets.get(RENAMED_PRESETS.get(key, ""))

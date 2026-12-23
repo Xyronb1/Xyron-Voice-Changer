@@ -4,7 +4,7 @@ Argümansız çalışırsa arayüzü açar. CLI örnekleri:
   python main.py --list-presets
   python main.py --list-devices
   python main.py --render girdi.wav cikti.wav --preset f_natural
-  python main.py --render girdi.wav cikti.wav --pitch 5 --formant 2
+  python main.py --render girdi.wav cikti.wav --preset m_deep --pitch -2
   python main.py --lang en --help
 """
 
@@ -19,7 +19,8 @@ from xyrox_voice.i18n import LANGUAGES, resolve_language, set_language
 from xyrox_voice.i18n import tr as _
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
-QUALITY_CHOICES = ("max", "studio", "balanced", "low_latency")
+QUALITY_CHOICES = ("auto", "fast", "balanced", "quality")
+DEFAULT_PRESET = "f_natural"
 
 
 def init_language(argv: list[str] | None) -> str:
@@ -42,17 +43,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xyron-voice",
         description=f"{APP_NAME} v{__version__}: "
-                    + _("Gerçek zamanlı, formant kontrollü ses değiştirici"))
+                    + _("Sesini gerçek zamanlı olarak başka bir insanın sesine dönüştürür"))
     parser.add_argument("--list-presets", action="store_true", help=_("Hazır profilleri listele"))
     parser.add_argument("--list-devices", action="store_true", help=_("Ses aygıtlarını listele"))
     parser.add_argument("--render", nargs=2, metavar=(_("GİRDİ"), _("ÇIKTI")),
                         help=_("Ses dosyasını işleyip WAV olarak kaydet"))
-    parser.add_argument("--preset", default="m_clean",
-                        help=_("Profil anahtarı (varsayılan m_clean)"))
+    parser.add_argument("--preset", default=DEFAULT_PRESET,
+                        help=_("Profil anahtarı (varsayılan f_natural)"))
     parser.add_argument("--pitch", type=float, help=_("Perdeyi geçersiz kıl (yarım ton)"))
-    parser.add_argument("--formant", type=float, help=_("Formantı geçersiz kıl (yarım ton)"))
-    parser.add_argument("--quality", default="studio", choices=QUALITY_CHOICES,
-                        help=_("Motor kalitesi"))
+    parser.add_argument("--size", type=float,
+                        help=_("Bedeni geçersiz kıl (-0.3 dev, 0 olağan, 0.4 minik)"))
+    parser.add_argument("--quality", default="quality", choices=QUALITY_CHOICES,
+                        help=_("Gecikme ve kalite"))
     parser.add_argument("--lang", choices=tuple(LANGUAGES),
                         help=_("Arayüz ve çıktı dili (varsayılan: kayıtlı ayar, yoksa sistem dili)"))
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
@@ -69,8 +71,8 @@ def all_presets() -> dict:
 
 def cmd_list_presets() -> int:
     for p in all_presets().values():
-        print(f"{p.key:<16} {_(p.category):<9} {_(p.name):<20} pitch={p.params.pitch:+.1f} "
-              f"formant={p.params.formant:+.1f}  {_(p.desc)}")
+        print(f"{p.key:<16} {_(p.category):<9} {_(p.name) if p.builtin else p.name:<20} "
+              f"{_(p.desc)}")
     return EXIT_OK
 
 
@@ -95,6 +97,7 @@ def cmd_list_devices() -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
+    from xyrox_voice.processor import VoiceProcessor
     from xyrox_voice.render import render_file
     src, dst = Path(args.render[0]), Path(args.render[1])
     if not src.is_file():
@@ -108,9 +111,9 @@ def cmd_render(args: argparse.Namespace) -> int:
     params = preset.params
     if args.pitch is not None:
         params = params.with_value("pitch", args.pitch)
-    if args.formant is not None:
-        params = params.with_value("formant", args.formant)
-    seconds = render_file(src, dst, params, args.quality)
+    if args.size is not None:
+        params = params.with_value("size", args.size)
+    seconds = render_file(src, dst, params, VoiceProcessor(args.quality))
     print(_("Tamam: {seconds} sn ses '{name}' ile işlendi -> {dst}").format(
         seconds=f"{seconds:.1f}", name=_(preset.name), dst=dst))
     return EXIT_OK
@@ -147,22 +150,17 @@ def main(argv: list[str] | None = None) -> int:
         if sys.stderr is not None:
             print(_("Hata: {error}").format(error=exc), file=sys.stderr)
         else:  # pencereli EXE: konsol yok, hatayı pencereyle göster
-            from xyrox_voice.startup import close_splash
-            close_splash()  # açılış ekranı hata penceresinin önünde kalmasın
-            _show_error_dialog(f"{type(exc).__name__}: {exc}")
+            _show_error_dialog(str(exc) or type(exc).__name__)
         return EXIT_ERROR
 
 
 def _show_error_dialog(message: str) -> None:
-    try:
-        import tkinter
-        from tkinter import messagebox
-        root = tkinter.Tk()
-        root.withdraw()
-        messagebox.showerror(APP_NAME, _("Uygulama başlatılamadı:\n\n{error}").format(error=message))
-        root.destroy()
-    except Exception:
-        pass
+    if sys.platform != "win32":
+        return
+    import ctypes
+    icon_error = 0x10
+    ctypes.windll.user32.MessageBoxW(
+        None, _("Uygulama başlatılamadı:\n\n{error}").format(error=message), APP_NAME, icon_error)
 
 
 if __name__ == "__main__":

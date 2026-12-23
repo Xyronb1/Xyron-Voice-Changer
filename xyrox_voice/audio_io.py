@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 
@@ -84,91 +84,115 @@ class RingBuffer:
             self._count -= n
 
 
-class AdaptiveReader:
-    """Çıkış tarafı okuyucu: doluluğu hedefte tutmak için okuma hızını ±%0.5 ayarlar.
+class BurstReader:
+    """Çıkış tarafı okuyucu. Ses parça parça gelir; tamponun en düşük doluluğunu hedefte tutar.
 
-    İki farklı ses kartının saati hiçbir zaman birebir aynı değildir; bu mikro-resampling
-    dakikalar içinde biriken kaymayı çıtırtı olmadan emer. Boşalırsa yumuşakça susar,
-    tekrar dolunca yumuşakça başlar.
+    Hedef, parça gelmeden önce tamponda kalan paydır (`margin`). Pay azalırsa okuma hızı ±%0.5
+    içinde ayarlanır; böylece iki ses kartının saat farkı duyulmadan emilir. Tampon boşalırsa
+    pay kalıcı olarak büyür: biraz gecikme, sıfır kesinti.
     """
 
-    FADE = 64
+    FADE = 96
+    WINDOW = SAMPLE_RATE // 2          # en düşük doluluk bu süre boyunca izlenir
 
-    def __init__(self, ring: RingBuffer, target: int = 768) -> None:
+    def __init__(self, ring: RingBuffer, margin: int = 960) -> None:
         self.ring = ring
-        self.initial_target = int(target)
-        self.target = int(target)
-        self.max_target = 6144
-        self._playing = False
-        self._fill = float(target)
-        self._acc = 0.0
-        self._last = 0.0
+        self.initial_margin = int(margin)
+        self.max_margin = SAMPLE_RATE // 4
+        self.burst = 480
         self.underruns = 0
+        self._recent = np.zeros(2560, dtype=np.float32)
+        self.level = 0.0
+        self.reset(full=True)
 
     def reset(self, full: bool = False) -> None:
         if full:
-            self.target = self.initial_target
+            self.margin = self.initial_margin
             self.underruns = 0
         self._playing = False
-        self._fill = float(self.target)
+        self._hold = 0
         self._acc = 0.0
-        self._last = 0.0
+        self._rate = 1.0
+        self._low = 10 ** 9
+        self._seen = 0
+        self.level = 0.0
+
+    @property
+    def buffered(self) -> int:
+        """Tamponun ortalama gecikme katkısı (örnek)."""
+        return self.margin
 
     def read(self, n: int) -> np.ndarray:
-        # MME gibi büyük bloklu sistemlerde (callback başına ~4400 örnek) hedef en az 2 blok olmalı.
-        if self.target < 2 * n:
-            self.target = min(2 * n, 32768)
-            self.max_target = max(self.max_target, 3 * n)
-        avail = self.ring.available
+        out = self._read(n)
+        self.level = max(float(np.max(np.abs(out))) if out.size else 0.0, self.level * 0.9)
+        self._recent = np.concatenate((self._recent, out))[-2560:]
+        return out
+
+    def recent(self, points: int) -> np.ndarray:
+        """Son ~53 ms'lik dalganın `points` noktaya indirilmiş hali (görsel için)."""
+        step = self._recent.size // points
+        return self._recent[-step * points:].reshape(points, step).mean(axis=1)
+
+    def _start(self, n: int) -> bool:
+        if self._playing:
+            return True
+        if self._hold <= 0 and self.ring.available < max(1, min(self.burst, 480)):
+            return False
+        # İlk parça geldi: pay kadar sessizlik bekletip sonra çalmaya başla.
+        if self._hold <= 0:
+            self._hold = max(self.margin, n)
+        self._hold -= n
+        if self._hold > 0 or self.ring.available < n:
+            return False
+        self._hold, self._acc, self._rate = 0, 0.0, 1.0
+        self._low, self._seen = 10 ** 9, 0
+        return True
+
+    def _read(self, n: int) -> np.ndarray:
+        was_playing = self._playing
+        self._playing = self._start(n)
         if not self._playing:
-            if avail < self.target:
-                return np.zeros(n, dtype=np.float32)
-            self._playing = True
-            self._fill = float(avail)
-            fade_in = True
-        else:
-            fade_in = False
-
-        # Uzun bir takılmadan sonra birikmiş fazlalığı at (gecikme büyümesin).
-        if avail > 4 * self.target + n:
-            self.ring.discard(avail - self.target)
-            avail = self.ring.available
-
-        self._fill = 0.97 * self._fill + 0.03 * avail
-        error = (self._fill - self.target) / max(self.target, 1)
-        rate = 1.0 + max(-0.005, min(0.005, 0.004 * error))
-        self._acc += n * rate
+            return np.zeros(n, dtype=np.float32)
+        self._acc += n * self._rate
         need = int(self._acc)
-
+        avail = self.ring.available
         if avail < need:
-            self.underruns += 1
-            data = self.ring.read(avail)
-            out = np.zeros(n, dtype=np.float32)
-            m = min(data.size, n)
-            if m:
-                out[:m] = data[:m]
-                fade = min(self.FADE, m)
-                out[m - fade:m] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
-            self._playing = False
-            self._acc = 0.0
-            # Sık boşalıyorsa hedefi büyüt: biraz gecikme, sıfır kesinti.
-            self.target = min(self.max_target, int(self.target * 1.25) + 64)
-            return out
-
+            return self._underrun(n, avail)
         self._acc -= need
+        self._track(avail - need, n)
         data = self.ring.read(need)
         if need == n:
             out = data
-        elif need < 2:
-            out = np.full(n, data[-1] if data.size else self._last, dtype=np.float32)
         else:
-            pos = np.linspace(0.0, need - 1, n)
-            out = np.interp(pos, np.arange(need), data).astype(np.float32)
-        if fade_in:
+            out = np.interp(np.linspace(0.0, need - 1, n), np.arange(need), data).astype(np.float32)
+        if not was_playing:
             fade = min(self.FADE, n)
             out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
-        if out.size:
-            self._last = float(out[-1])
+        return out
+
+    def _track(self, left: int, n: int) -> None:
+        self._low = min(self._low, left)
+        self._seen += n
+        if self._seen < self.WINDOW:
+            return
+        margin = max(self.margin, n)
+        if self._low > 3 * margin + 2400:      # uzun takılmadan kalan birikme: gecikmeyi at
+            self.ring.discard(self._low - margin)
+        error = (self._low - margin) / margin
+        self._rate = 1.0 + max(-0.005, min(0.005, 0.004 * error))
+        self._low, self._seen = 10 ** 9, 0
+
+    def _underrun(self, n: int, avail: int) -> np.ndarray:
+        self.underruns += 1
+        out = np.zeros(n, dtype=np.float32)
+        data = self.ring.read(min(avail, n))
+        if data.size:
+            fade = min(self.FADE, data.size)
+            out[:data.size] = data
+            out[data.size - fade:data.size] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        self._playing = False
+        self._hold = 0
+        self.margin = min(self.max_margin, int(self.margin * 1.3) + 128)
         return out
 
 
@@ -255,10 +279,10 @@ class AudioRouter:
         self.on_error = on_error
         self.sample_rate = SAMPLE_RATE
         self._in_ring = RingBuffer(SAMPLE_RATE * 2)
-        self._cable_ring = RingBuffer(SAMPLE_RATE)
-        self._monitor_ring = RingBuffer(SAMPLE_RATE)
-        self._cable_reader = AdaptiveReader(self._cable_ring)
-        self._monitor_reader = AdaptiveReader(self._monitor_ring)
+        self._cable_ring = RingBuffer(SAMPLE_RATE * 2)
+        self._monitor_ring = RingBuffer(SAMPLE_RATE * 2)
+        self._cable_reader = BurstReader(self._cable_ring)
+        self._monitor_reader = BurstReader(self._monitor_ring)
         self._event = threading.Event()
         self._worker: threading.Thread | None = None
         self._running = False
@@ -266,6 +290,7 @@ class AudioRouter:
         self._monitor_stream = None
         self.monitor_enabled = False
         self.xruns = 0
+        self.dropped_blocks = 0
         self._started_at = time.monotonic()
         self._health_base: tuple[int, int] | None = None
         self._capture_left = 0
@@ -303,7 +328,7 @@ class AudioRouter:
                 io = max(io, sum(lat) if isinstance(lat, tuple) else lat)
             except Exception:
                 pass
-        buffered = self._cable_reader.target / self.sample_rate
+        buffered = self._cable_reader.buffered / self.sample_rate
         return self.processor.latency_ms + (io + buffered) * 1000.0
 
     # --------------------------------------------------------------- callback
@@ -314,7 +339,7 @@ class AudioRouter:
         self._in_ring.write(mono)
         self._event.set()
 
-    def _make_output_cb(self, reader: AdaptiveReader):
+    def _make_output_cb(self, reader: BurstReader):
         def callback(outdata, frames, time_info, status) -> None:
             if status:
                 self.xruns += 1
@@ -323,10 +348,15 @@ class AudioRouter:
         return callback
 
     def _worker_loop(self) -> None:
+        overloaded = 0
         while self._running:
             self._event.wait(0.05)
             self._event.clear()
             while self._running and self._in_ring.available >= self.CHUNK:
+                if self._drop_backlog():
+                    overloaded += 1
+                    if overloaded >= 2 and self.processor.grow_chunk():
+                        overloaded = 0
                 block = self._in_ring.read(min(self._in_ring.available, 4 * self.CHUNK))
                 try:
                     out = self.processor.process(block)
@@ -334,16 +364,41 @@ class AudioRouter:
                     out = np.zeros_like(block)
                     if self.on_error:
                         self.on_error(tr("İşleme hatası: {error}").format(error=exc))
-                if self._capture_left > 0:
-                    self._capture_parts.append(out.copy())
-                    self._capture_left -= out.size
-                    if self._capture_left <= 0:
-                        self._captured = np.concatenate(self._capture_parts)
-                        self._capture_parts = []
-                if self.config is not None and self.config[1] is not None:
-                    self._cable_ring.write(out)
-                if self.monitor_enabled:
-                    self._monitor_ring.write(out)
+                if out.size:
+                    self._deliver(out)
+
+    def _drop_backlog(self) -> bool:
+        """Bilgisayar yetişemediyse birikeni at: gecikme saniyelere çıkmasın."""
+        limit = 3 * self.processor.burst_samples + SAMPLE_RATE // 4
+        waiting = self._in_ring.available
+        if waiting <= limit:
+            return False
+        self._in_ring.discard(waiting - self.processor.burst_samples)
+        self.dropped_blocks += 1
+        return True
+
+    def _deliver(self, out: np.ndarray) -> None:
+        burst = self.processor.burst_samples
+        self._cable_reader.burst = self._monitor_reader.burst = burst
+        if self._capture_left > 0:
+            self._capture_parts.append(out.copy())
+            self._capture_left -= out.size
+            if self._capture_left <= 0:
+                self._captured = np.concatenate(self._capture_parts)
+                self._capture_parts = []
+        if self.config is not None and self.config[1] is not None:
+            self._cable_ring.write(out)
+        if self.monitor_enabled:
+            self._monitor_ring.write(out)
+
+    @property
+    def out_level(self) -> float:
+        """Şu an çalınan sesin tepe seviyesi (parça parça gelen işlemciden değil, hoparlörden)."""
+        return max(self._cable_reader.level, self._monitor_reader.level)
+
+    def scope(self, points: int) -> np.ndarray:
+        louder = max((self._cable_reader, self._monitor_reader), key=lambda reader: reader.level)
+        return louder.recent(points)
 
     # --------------------------------------------------------------- yaşam döngüsü
     def start(self, mic: Device, cable: Device | None, monitor: Device | None,
@@ -356,7 +411,8 @@ class AudioRouter:
             ring.clear()
         self._cable_reader.reset(full=True)
         self._monitor_reader.reset(full=True)
-        self.processor.warmup()
+        self.processor.reset()
+        self.dropped_blocks = 0
         self.xruns = 0
         self._started_at = time.monotonic()
         self._health_base: tuple[int, int] | None = None
@@ -459,7 +515,8 @@ class AudioRouter:
 
         Açılışın ilk 2 saniyesindeki (aygıtlar senkronlanırken) boşalmalar sayılmaz.
         """
-        u = self._cable_reader.underruns + self._monitor_reader.underruns
+        u = (self._cable_reader.underruns + self._monitor_reader.underruns
+             + 5 * self.dropped_blocks)
         if time.monotonic() - self._started_at < 2.0:
             return "iyi"
         if self._health_base is None:

@@ -6,11 +6,11 @@ a = Analysis(
     ["xyron_setup.py"],
     pathex=[],
     binaries=[],
-    datas=[("build/payload.zip", "."), ("../assets/icon.ico", ".")],
+    datas=[("build/payload.zip", "."), ("../assets/icon.ico", "."), ("signature.png", ".")],
     hiddenimports=[],
     hookspath=[],
     runtime_hooks=[],
-    excludes=["numpy", "PIL", "customtkinter", "pedalboard", "sounddevice", "pytest",
+    excludes=["numpy", "PIL", "pedalboard", "sounddevice", "pytest",
               "unittest", "pydoc"],
     noarchive=False,
 )

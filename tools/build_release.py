@@ -1,8 +1,7 @@
-"""Bütün sürüm dosyalarını üretir: kurulum sihirbazı, tek dosya EXE, taşınabilir zip, SHA256SUMS.
+"""Bütün sürüm dosyalarını üretir: kurulum sihirbazı, taşınabilir zip, SHA256SUMS.
 
 Kullanım (proje kökünden):
-  .venv\\Scripts\\python.exe tools\\build_release.py            hepsini derle
-  .venv\\Scripts\\python.exe tools\\build_release.py --skip-onefile
+  .venv\\Scripts\\python.exe tools\\build_release.py
 Çıktı: release\\
 """
 
@@ -20,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = ROOT / "release"
 APP = "Xyron Voice Changer"
+MODEL_FILES = ("content.onnx", "generator.onnx", "pitch.onnx", "speakers.npy", "primer.npy")
 
 
 def run_pyinstaller(spec: Path, distpath: Path, workpath: Path) -> None:
@@ -54,12 +54,16 @@ def sha256(path: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--skip-onefile", action="store_true", help="Do not build the single-file EXE")
     parser.add_argument("--vbcable", type=Path, default=None,
                         help="Unmodified VB-CABLE pack zip to copy into release/ (optional)")
     args = parser.parse_args(argv)
     if args.vbcable and not args.vbcable.is_file():  # derlemeye başlamadan önce yakala
         print(f"VB-CABLE pack not found: {args.vbcable}", file=sys.stderr)
+        return 2
+
+    missing = [n for n in MODEL_FILES if not (ROOT / "xyrox_voice" / "models" / n).is_file()]
+    if missing:
+        print(f"Models are missing: {', '.join(missing)} (run tools/export_models.py)", file=sys.stderr)
         return 2
 
     build = ROOT / "build"
@@ -78,10 +82,6 @@ def main(argv: list[str] | None = None) -> int:
                     ROOT / "installer" / "build" / "work")
     shutil.copy2(ROOT / "installer" / "dist" / "Xyron-Voice-Changer-Setup.exe",
                  RELEASE / "Xyron-Voice-Changer-Setup.exe")
-
-    if not args.skip_onefile:
-        run_pyinstaller(ROOT / "Xyron_Voice_Changer.spec", ROOT / "dist", build / "onefile")
-        shutil.copy2(ROOT / "dist" / f"{APP}.exe", RELEASE / "Xyron-Voice-Changer-win64.exe")
 
     if args.vbcable:
         shutil.copy2(args.vbcable, RELEASE / "VBCABLE_Driver_Pack.zip")

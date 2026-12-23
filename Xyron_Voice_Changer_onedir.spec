@@ -4,10 +4,12 @@
 # Derleme: .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean Xyron_Voice_Changer_onedir.spec
 from PyInstaller.utils.hooks import collect_all
 
-datas = [("assets/icon.ico", "assets"), ("assets/icon.png", "assets")]
+datas = [("assets/icon.ico", "assets"), ("assets/signature.npz", "assets"),
+         ("xyrox_voice/web", "xyrox_voice/web"),
+         ("xyrox_voice/models", "xyrox_voice/models"), ("NOTICE", ".")]
 binaries = []
-hiddenimports = []
-for pkg in ("customtkinter", "pedalboard", "_sounddevice_data"):
+hiddenimports = ["clr"]
+for pkg in ("webview", "clr_loader", "pythonnet", "onnxruntime", "pedalboard", "_sounddevice_data"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -22,26 +24,16 @@ a = Analysis(
     hookspath=[],
     runtime_hooks=[],
     excludes=["pytest", "matplotlib", "scipy", "pandas", "IPython", "unittest", "pydoc",
-              "lib2to3", "xmlrpc"],
+              "lib2to3", "xmlrpc", "PIL", "tkinter", "_tkinter", "swift_f0", "torch", "onnx", "sympy",
+              "onnxruntime.quantization", "onnxruntime.transformers", "onnxruntime.tools",
+              "PyQt5", "PyQt6", "PySide2", "PySide6", "gi"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
 
-splash = Splash(
-    "assets/splash.png",
-    binaries=a.binaries,
-    datas=a.datas,
-    text_pos=(40, 236),
-    text_size=10,
-    text_color="#a3a8c7",
-    text_default="Loading...",
-    always_on_top=True,
-)
-
 exe = EXE(
     pyz,
     a.scripts,
-    splash,
     [],
     exclude_binaries=True,
     name="Xyron Voice Changer",
@@ -51,5 +43,5 @@ exe = EXE(
     console=False,
     icon="assets/icon.ico",
 )
-coll = COLLECT(exe, splash.binaries, a.binaries, a.datas, strip=False, upx=False,
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False,
                name="Xyron Voice Changer")

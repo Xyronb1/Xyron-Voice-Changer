@@ -1,11 +1,21 @@
 import numpy as np
 import pytest
+from conftest import SR, run_blocks, speech_like
 
-from conftest import SR, run_blocks
 from xyrox_voice.effects import OUTPUT_CEILING_DB, EffectChain, PeakLimiter
 from xyrox_voice.params import VoiceParams
 from xyrox_voice.presets import BUILTIN_PRESETS
-from xyrox_voice.processor import CEILING_MAX, VoiceProcessor, soft_ceiling
+from xyrox_voice.processor import CEILING_MAX, VoiceProcessor, models_dir, soft_ceiling
+
+needs_models = pytest.mark.skipif(not (models_dir() / "generator.onnx").is_file(),
+                                  reason="models are not exported (tools/export_models.py)")
+
+
+@pytest.fixture(scope="module")
+def processor() -> VoiceProcessor:
+    proc = VoiceProcessor("balanced")
+    proc.load_models()
+    return proc
 
 
 @pytest.mark.parametrize("block", [1, 37, 480, 2048])
@@ -43,38 +53,33 @@ def test_chain_updates_in_place_when_structure_same():
     assert chain._board is not board_before
 
 
+@needs_models
 @pytest.mark.parametrize("key", list(BUILTIN_PRESETS))
-def test_every_preset_processes_cleanly(key, voice120):
-    proc = VoiceProcessor(SR)
-    proc.set_params(BUILTIN_PRESETS[key].params)
-    y = run_blocks(proc.process, voice120)
+def test_every_preset_processes_cleanly(key, processor):
+    processor.set_params(BUILTIN_PRESETS[key].params)
+    processor.reset()
+    y = run_blocks(processor.process, speech_like(120.0, 1.4))
     assert np.all(np.isfinite(y))
     assert np.max(np.abs(y)) <= 10 ** (OUTPUT_CEILING_DB / 20) + 1e-6
     assert np.sqrt(np.mean(y[SR // 2:] ** 2)) > 1e-3  # sessizleşmemeli
 
 
-def test_bypass_and_mute_have_no_clicks(voice120):
-    proc = VoiceProcessor(SR)
-    proc.set_params(VoiceParams(pitch=7.0))
-    out = []
-    for i in range(0, voice120.size, 480):
-        if i == 480 * 40:
-            proc.bypass = True
-        if i == 480 * 80:
-            proc.muted = True
-        out.append(proc.process(voice120[i:i + 480]))
-    y = np.concatenate(out)
-    jumps = np.abs(np.diff(y))
-    assert jumps.max() < 0.25
-    assert np.max(np.abs(y[480 * 81:])) == 0.0
+def test_real_voice_never_leaks_before_models_load():
+    proc = VoiceProcessor()
+    proc.set_params(BUILTIN_PRESETS["f_natural"].params)
+    assert not run_blocks(proc.process, speech_like(120.0, 0.5)).any()
 
 
-def test_quality_switch_changes_latency():
-    proc = VoiceProcessor(SR, "studio")
-    assert proc.latency_ms == pytest.approx(2048 / SR * 1000)
-    proc.set_quality("low_latency")
-    assert proc.latency_ms == pytest.approx(1024 / SR * 1000)
-    proc.set_quality("bilinmeyen")
-    assert proc.quality == "low_latency"
-    proc.set_quality("max")
-    assert proc.latency_ms == pytest.approx(4096 / SR * 1000)
+def test_mute_silences_output(voice120):
+    proc = VoiceProcessor()
+    proc.set_params(VoiceParams())
+    proc.muted = True
+    assert not run_blocks(proc.process, voice120)[480:].any()
+
+
+def test_unknown_quality_is_ignored():
+    proc = VoiceProcessor("bilinmeyen")
+    assert proc.quality == "auto"
+    proc.set_quality("fast")
+    proc.set_quality("yok")
+    assert proc.quality == "fast"

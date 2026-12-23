@@ -2,11 +2,11 @@ import json
 import wave
 
 import numpy as np
-import pytest
+from conftest import harmonic_voice
 
 import main
-from conftest import harmonic_voice
 from xyrox_voice.config import AppConfig
+from xyrox_voice.neural import VOICES
 from xyrox_voice.params import PARAM_SPECS, VoiceParams
 from xyrox_voice.presets import BUILTIN_PRESETS, CATEGORIES, PresetStore, slugify
 
@@ -21,27 +21,17 @@ def test_builtin_presets_are_valid():
     assert {"Kadın", "Erkek", "Karakter", "Efekt"} <= cats
 
 
-def test_female_presets_change_voice_not_just_pitch():
-    """Kadın sesleri: kadın perdesi + formant + temel ton birlikte (sadece inceltme değil)."""
-    for key in ("f_natural", "f_young", "f_mature", "f_velvet", "f_announcer"):
-        p = BUILTIN_PRESETS[key].params
-        assert p.pitch >= 8.0, key
-        assert p.formant >= 2.5, key
-        assert p.h1 >= 4.0, key
-        assert p.bass >= 0.0, key  # alt gövdeyi kesmek sesi cılızlaştırıyordu
-
-
-def test_static_deep_voice_combines_static_and_deepening():
-    p = BUILTIN_PRESETS["c_static_deep"].params
-    assert p.pitch < 0 and p.formant < 0
-    assert p.bitcrush >= 1 and p.drive > 0
-    assert BUILTIN_PRESETS["c_static_deep"].category == "Karakter"
+def test_human_presets_use_a_target_voice_not_a_pitch_shift():
+    """Kadın, erkek ve çocuk sesleri hedef bir insan sesine dönüşür."""
+    for p in BUILTIN_PRESETS.values():
+        if p.category in ("Kadın", "Erkek", "Çocuk") and p.key != "m_clean":
+            assert p.params.voice in VOICES, p.key
 
 
 def test_params_from_dict_clamps_and_ignores_garbage():
-    p = VoiceParams.from_dict({"pitch": 99, "formant": "abc", "bilinmeyen": 1, "reverb": -5})
+    p = VoiceParams.from_dict({"pitch": 99, "size": "abc", "bilinmeyen": 1, "reverb": -5})
     assert p.pitch == 12.0
-    assert p.formant == 0.0
+    assert p.size == 0.0
     assert p.reverb == 0.0
 
 
@@ -113,4 +103,4 @@ def test_json_presets_file_format(tmp_path):
     store = PresetStore(tmp_path / "p.json")
     store.add("Deneme", VoiceParams())
     raw = json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))
-    assert raw["version"] == 1 and raw["presets"][0]["name"] == "Deneme"
+    assert raw["version"] == 2 and raw["presets"][0]["name"] == "Deneme"

@@ -7,17 +7,30 @@ yaratılmaz, sadece değerleri güncellenir: slider sürüklerken yankı kuyruğ
 from __future__ import annotations
 
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
-from pedalboard import (Bitcrush, Chorus, Compressor, Delay, Distortion, Gain, HighpassFilter,
-                        HighShelfFilter, LowpassFilter, LowShelfFilter, NoiseGate,
-                        Pedalboard, PeakFilter, Phaser, Reverb)
+from pedalboard import (
+    Bitcrush,
+    Chorus,
+    Compressor,
+    Delay,
+    Distortion,
+    Gain,
+    HighpassFilter,
+    HighShelfFilter,
+    LowpassFilter,
+    LowShelfFilter,
+    PeakFilter,
+    Pedalboard,
+    Phaser,
+    Reverb,
+)
 
 from .params import VoiceParams
 
 OUTPUT_CEILING_DB = -1.0
-OUTPUT_BASE_DB = 4.0  # tepeleri lookahead limiter tuttuğu için güvenle eklenen taban kazanç
+OUTPUT_BASE_DB = 0.5  # tepeleri lookahead limiter tuttuğu için güvenle eklenen taban kazanç
 
 
 def _comp_settings(amount: float) -> tuple[float, float, float]:
@@ -45,9 +58,6 @@ def _set(**attrs: Callable[[VoiceParams], float]) -> Callable[[object, VoicePara
 
 
 STAGES: list[Stage] = [
-    ("gate", lambda p: p.gate_db > -89.5,
-     lambda p: NoiseGate(threshold_db=p.gate_db, ratio=8.0, attack_ms=2.0, release_ms=180.0),
-     _set(threshold_db=lambda p: p.gate_db)),
     ("hpf", lambda p: True,
      lambda p: HighpassFilter(cutoff_frequency_hz=p.hpf),
      _set(cutoff_frequency_hz=lambda p: p.hpf)),

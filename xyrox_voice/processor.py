@@ -1,34 +1,51 @@
-"""Motor + efekt zinciri + ölçümler: tek bir blok işleyici."""
+"""Ses yolu: mikrofon -> (neural dönüştürme) -> efekt zinciri. Aygıt seçimi ve ölçümler burada."""
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 
-from .dsp import VoiceEngine
+from .denoise import Denoiser
 from .effects import EffectChain
+from .neural import (
+    DEFAULT_SPEAKER_F0,
+    FRAME,
+    SAMPLE_RATE,
+    ModelError,
+    Networks,
+    NeuralEngine,
+    SpeechGate,
+)
 from .params import VoiceParams
 
-QUALITY_MODES: dict[str, tuple[str, int, int]] = {
-    # anahtar: (etiket, n_fft, hop)
-    "max": ("Maksimum Netlik", 4096, 512),
-    "studio": ("Stüdyo Kalite", 2048, 256),
-    "balanced": ("Dengeli", 2048, 512),
-    "low_latency": ("Düşük Gecikme", 1024, 256),
+# anahtar: (etiket, parça karesi, bağlam sn). Parça büyüdükçe işlemci yükü azalır, gecikme artar.
+QUALITY_MODES: dict[str, tuple[str, int, float]] = {
+    "auto": ("Otomatik", 0, 1.0),
+    "fast": ("Hızlı", 10, 0.8),
+    "balanced": ("Dengeli", 20, 1.0),
+    "quality": ("Güvenli", 34, 1.0),
 }
-DEFAULT_QUALITY = "studio"
+DEFAULT_QUALITY = "auto"
+AUTO_CHUNKS = (10, 14, 18, 22, 26, 30, 34, 42, 50)
+TARGET_LOAD = 0.70      # hesap süresi / parça süresi; aşılırsa grow_chunk bir üst boya geçer
+OVERLOAD = 0.95
 
 CEILING_KNEE = 0.9
 CEILING_MAX = 0.98
 
 
-def soft_ceiling(x: np.ndarray) -> np.ndarray:
-    """Diz noktasının üstünü tanh ile yumuşakça sıkıştırır; çıkış asla 0.98'i geçmez.
+def models_dir() -> Path:
+    base = getattr(sys, "_MEIPASS", None)
+    return Path(base) / "xyrox_voice" / "models" if base else Path(__file__).parent / "models"
 
-    Sert kırpmanın (clipping) yarattığı cızırtı yerine fark edilmeyen bir doygunluk verir.
-    """
+
+def soft_ceiling(x: np.ndarray) -> np.ndarray:
+    """Diz noktasının üstünü tanh ile yumuşakça sıkıştırır; çıkış asla 0.98'i geçmez."""
     out = np.asarray(x, dtype=np.float32).copy()
     mag = np.abs(out)
     over = mag > CEILING_KNEE
@@ -39,107 +56,239 @@ def soft_ceiling(x: np.ndarray) -> np.ndarray:
     return out
 
 
-class VoiceProcessor:
-    """Ses iş parçacığından çağrılır; UI iş parçacığı parametreleri günceller."""
+class DryPath:
+    """Kendi sesin: hafif gürültü azaltma ve sessizlikte kısma. Gecikme ~31 ms."""
 
-    def __init__(self, sample_rate: int = 48000, quality: str = DEFAULT_QUALITY) -> None:
-        self.sample_rate = int(sample_rate)
-        self._lock = threading.Lock()
-        self.params = VoiceParams()
+    LATENCY = Denoiser.LATENCY + FRAME
+
+    def __init__(self) -> None:
+        self._denoiser = Denoiser()
+        self.reset()
+
+    def reset(self) -> None:
+        self._denoiser.reset()
+        self._gate = SpeechGate()
+        self._pending = np.zeros(0, dtype=np.float32)
+        self._gain = 1.0
+
+    def push(self, block: np.ndarray, strength: float) -> np.ndarray:
+        cleaned = self._denoiser.process(block, strength)
+        data = np.concatenate((self._pending, cleaned))
+        count = data.size // FRAME
+        self._pending = data[count * FRAME:]
+        if not count:
+            return np.zeros(0, dtype=np.float32)
+        frames = data[:count * FRAME].reshape(count, FRAME)
+        if strength < 0.01:
+            self._gain = 1.0
+            return frames.reshape(-1).copy()
+        closed = 10.0 ** (-24.0 * strength / 20.0)
+        gains = [self._gain]
+        for active in self._gate.push(frames, strength):
+            target = 1.0 if active else closed
+            gains.append(gains[-1] + (target - gains[-1]) * (0.7 if active else 0.12))
+        self._gain = gains[-1]
+        curve = np.interp(np.arange(count * FRAME) / FRAME, np.arange(count + 1), gains)
+        return (frames.reshape(-1) * curve).astype(np.float32)
+
+
+class VoiceProcessor:
+    """`process` ses iş parçacığından çağrılır ve hazır olan kadar örnek döndürür.
+
+    Ağlar yüklenmemişse ses dönüştüren profiller sessizlik verir: kullanıcının gerçek sesi
+    yanlışlıkla karşı tarafa gitmez.
+    """
+
+    def __init__(self, quality: str = DEFAULT_QUALITY, device: str = "cpu",
+                 speaker_f0: float = DEFAULT_SPEAKER_F0, folder: Path | None = None) -> None:
+        self.sample_rate = SAMPLE_RATE
+        self.folder = folder or models_dir()
+        self.device = device
         self.quality = quality if quality in QUALITY_MODES else DEFAULT_QUALITY
-        self.engine = self._make_engine(self.quality)
-        self.chain = EffectChain(self.sample_rate)
+        self.params = VoiceParams()
+        self.chain = EffectChain(SAMPLE_RATE)
+        self.engine: NeuralEngine | None = None
+        self.load_error = ""
+        self.loading = False
         self.bypass = False
         self.muted = False
-        self._wet = 1.0
-        self._mute_gain = 1.0
+        self.on_device_lost: Callable[[str], None] | None = None
+        self.load = 0.0              # neural hesap süresi / gerçek süre
+        self.step_ms = 0.0
         self.in_level = 0.0
-        self.out_level = 0.0
-        self.cpu_load = 0.0
-        self.set_params(self.params)
+        self._speaker_f0 = speaker_f0
+        self._lock = threading.RLock()
+        self._dry = DryPath()
+        self._mute_gain = 1.0
+        self._path = ""
+        self._fade_in = False
 
-    def _make_engine(self, quality: str) -> VoiceEngine:
-        _, n_fft, hop = QUALITY_MODES[quality]
-        return VoiceEngine(self.sample_rate, n_fft=n_fft, hop=hop)
+    # ---------------------------------------------------------------- ağlar
+    @property
+    def ready(self) -> bool:
+        return self.engine is not None
+
+    @property
+    def speaker_f0(self) -> float:
+        return self.engine.speaker.hz if self.engine else self._speaker_f0
+
+    def load_models(self, device: str | None = None) -> None:
+        """Ağları yükler ve bilgisayara uygun parça boyunu ölçer (birkaç saniye, arka planda)."""
+        device = device or self.device
+        self.loading = True
+        try:
+            networks = Networks(self.folder, device)
+            chunk, context = self._choose_chunk(networks)
+            engine = self._make_engine(networks, chunk, context)
+        except ModelError as exc:
+            self.load_error = str(exc)
+            raise
+        finally:
+            self.loading = False
+        with self._lock:
+            self.engine, self.device, self.load_error = engine, device, ""
+            self._path = ""
+
+    def _make_engine(self, networks: Networks, chunk: int, context: float) -> NeuralEngine:
+        engine = NeuralEngine(networks, chunk=chunk, context=context, speaker_f0=self.speaker_f0)
+        engine.set_params(self.params.neural_params())
+        return engine
+
+    def _choose_chunk(self, networks: Networks) -> tuple[int, float]:
+        _, chunk, context = QUALITY_MODES[self.quality]
+        if chunk:
+            return chunk, context
+        # Süre parça boyuyla yaklaşık doğrusal artar: iki ölçümden hepsi tahmin edilir.
+        small, large = AUTO_CHUNKS[0], AUTO_CHUNKS[3]
+        t_small, t_large = (measure_step(networks, c, context) for c in (small, large))
+        slope = max(0.0, (t_large - t_small) / (large - small))
+        for candidate in AUTO_CHUNKS:
+            if t_small + slope * (candidate - small) <= TARGET_LOAD * candidate * 0.01:
+                return candidate, context
+        return AUTO_CHUNKS[-1], context
+
+    def set_quality(self, quality: str) -> None:
+        """Yeni kalite modu; ağlar yüklüyse arka planda yeniden yükleme gerekir."""
+        if quality in QUALITY_MODES:
+            self.quality = quality
 
     # ---------------------------------------------------------------- kontrol
     def set_params(self, params: VoiceParams) -> None:
         self.params = params
-        self.engine.set_params(params.engine_params())
         self.chain.update(params)
-
-    def set_quality(self, quality: str) -> None:
-        if quality not in QUALITY_MODES or quality == self.quality:
-            return
-        engine = self._make_engine(quality)
-        engine.set_params(self.params.engine_params())
-        with self._lock:
-            self.engine = engine
-            self.quality = quality
-
-    def learn_noise(self) -> None:
-        """Gürültü profilini sıfırdan öğrenmeye başlat (birkaç saniye sessiz kal)."""
-        with self._lock:
-            self.engine.relearn_noise()
-
-    def warmup(self) -> None:
-        """İlk FFT/efekt çağrıları yavaştır; akış başlamadan bir tur çalıştırıp sıfırla."""
-        noise = np.random.default_rng(0).normal(0, 0.01, 4096).astype(np.float32)
-        for i in range(0, noise.size, 512):
-            self.process(noise[i:i + 512])
-        self.reset()
-        self.in_level = self.out_level = 0.0
+        if self.engine is not None:
+            self.engine.set_params(params.neural_params())
 
     def reset(self) -> None:
         with self._lock:
-            self.engine.reset()
+            if self.engine is not None:
+                self.engine.reset()
+            self._dry.reset()
             self.chain.reset()
-            self._wet = 0.0 if self.bypass else 1.0
+            self._path = ""
+            self.in_level = 0.0
+
+    @property
+    def neural_active(self) -> bool:
+        return bool(self.params.voice) and not self.bypass
+
+    @property
+    def burst_samples(self) -> int:
+        """Çıkışın bir seferde geldiği en büyük miktar; çalma tamponu buna göre ayarlanır."""
+        return self.engine.chunk * FRAME if self.neural_active and self.engine else FRAME
 
     @property
     def latency_ms(self) -> float:
-        return self.engine.latency_samples / self.sample_rate * 1000.0
+        if self.bypass:
+            return 0.0
+        if self.neural_active and self.engine:
+            return self.engine.latency_samples / 48.0 + self.step_ms
+        return DryPath.LATENCY / 48.0
 
     # ---------------------------------------------------------------- işleme
     def process(self, mono: np.ndarray) -> np.ndarray:
-        start = time.perf_counter()
-        dry = np.asarray(mono, dtype=np.float32).reshape(-1)
+        block = np.asarray(mono, dtype=np.float32).reshape(-1)
+        if block.size == 0:
+            return block.copy()
+        self.in_level = max(float(np.max(np.abs(block))), self.in_level * 0.9)
         with self._lock:
-            wet = self.chain.process(self.engine.process(dry))
-        # Bypass geçişi tek blok boyunca çapraz geçişle (tıkırtısız A/B).
-        target = 0.0 if self.bypass else 1.0
-        if self._wet == target:
-            out = wet if target == 1.0 else dry.copy()
-        else:
-            ramp = np.linspace(self._wet, target, dry.size, dtype=np.float32)
-            out = wet * ramp + dry * (1.0 - ramp)
-            self._wet = target
-        mute_target = 0.0 if self.muted else 1.0
-        if self._mute_gain != mute_target:
-            out = out * np.linspace(self._mute_gain, mute_target, out.size, dtype=np.float32)
-            self._mute_gain = mute_target
-        elif mute_target == 0.0:
-            out = np.zeros_like(out)
-        out = soft_ceiling(out)
+            out = self._route(block)
+        if out.size == 0:
+            return out
+        if self._fade_in:      # yol değişince tıkırtı olmasın
+            fade = min(FRAME, out.size)
+            out = out.copy()
+            out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            self._fade_in = False
+        target = 0.0 if self.muted else 1.0
+        if self._mute_gain != target or target == 0.0:
+            out = out * np.linspace(self._mute_gain, target, out.size, dtype=np.float32)
+            self._mute_gain = target
+        return soft_ceiling(out)
 
-        self.in_level = max(float(np.max(np.abs(dry))) if dry.size else 0.0, self.in_level * 0.85)
-        self.out_level = max(float(np.max(np.abs(out))) if out.size else 0.0, self.out_level * 0.85)
-        elapsed = time.perf_counter() - start
-        budget = max(dry.size, 1) / self.sample_rate
-        self.cpu_load = 0.9 * self.cpu_load + 0.1 * (elapsed / budget)
+    def _route(self, block: np.ndarray) -> np.ndarray:
+        path = "raw" if self.bypass else "neural" if self.params.voice else "dry"
+        if path != self._path:
+            self._enter(path)
+        if path == "raw":
+            return block.copy()
+        if path == "dry":
+            out = self._dry.push(block, self.params.clean)
+        elif self.engine is None:
+            return np.zeros_like(block)
+        else:
+            out = self._convert(block)
+        return self.chain.process(out) if out.size else out
+
+    def _enter(self, path: str) -> None:
+        if path == "neural" and self.engine is not None:
+            self.engine.reset()
+        elif path == "dry":
+            self._dry.reset()
+        self._path = path
+        self._fade_in = True
+
+    def _convert(self, block: np.ndarray) -> np.ndarray:
+        engine = self.engine
+        assert engine is not None
+        start = time.perf_counter()
+        try:
+            out = engine.push(block)
+        except ModelError as exc:
+            self.engine = None
+            self.load_error = str(exc)
+            if self.on_device_lost:
+                self.on_device_lost(str(exc))
+            return np.zeros_like(block)
+        if out.size:
+            elapsed = time.perf_counter() - start
+            self.step_ms += 0.2 * (elapsed * 1000.0 - self.step_ms)
+            self.load += 0.2 * (elapsed * SAMPLE_RATE / out.size - self.load)
         return out
 
-    def spectrum_bands(self, n_bands: int = 48) -> np.ndarray:
-        """Son çıkış spektrumunu logaritmik bantlara (0..1) indirger; UI için."""
-        spec = self.engine.last_spectrum
-        if self.bypass or spec.size == 0:
-            return np.zeros(n_bands, dtype=np.float32)
-        freqs = np.arange(spec.size) * (self.sample_rate / self.engine.n_fft)
-        edges = np.geomspace(60.0, min(16000.0, self.sample_rate / 2 - 1), n_bands + 1)
-        idx = np.searchsorted(freqs, edges)
-        bands = np.empty(n_bands, dtype=np.float32)
-        for i in range(n_bands):
-            lo, hi = idx[i], max(idx[i + 1], idx[i] + 1)
-            bands[i] = float(spec[lo:hi].max()) if lo < spec.size else 0.0
-        db = 20.0 * np.log10(bands / (self.engine.n_fft * 0.25) + 1e-9)
-        return np.clip((db + 75.0) / 70.0, 0.0, 1.0)
+    def grow_chunk(self) -> bool:
+        """Bilgisayar yetişemiyorsa (ör. ağır oyun) otomatik modda bir üst parça boyuna geçer."""
+        with self._lock:
+            engine = self.engine
+            if self.quality != "auto" or engine is None or engine.chunk >= AUTO_CHUNKS[-1]:
+                return False
+            larger = next(c for c in AUTO_CHUNKS if c > engine.chunk)
+            self.engine = self._make_engine(engine.net, larger, 1.0)
+            self.load = 0.0
+            self._fade_in = True
+            return True
+
+
+def measure_step(networks: Networks, chunk: int, context: float) -> float:
+    """Bir parçanın hesap süresi (sn): sentetik sesle ısınma + ortanca."""
+    engine = NeuralEngine(networks, chunk=chunk, context=context)
+    engine.set_params(VoiceParams(voice="dogal_kadin").neural_params())
+    t = np.arange(chunk * FRAME) / SAMPLE_RATE
+    block = (0.1 * np.sign(np.sin(2 * np.pi * 120.0 * t))).astype(np.float32)
+    times = []
+    for i in range(7):
+        start = time.perf_counter()
+        engine.push(block)
+        if i >= 2:
+            times.append(time.perf_counter() - start)
+    return float(np.median(times))

@@ -24,3 +24,8 @@ VBCable/
 # Release output (tools/build_release.py)
 release/
 installer/dist/
+
+# Model sources and exported networks (built by tools/export_models.py, shipped in releases)
+.venv-export/
+models_src/
+xyrox_voice/models/

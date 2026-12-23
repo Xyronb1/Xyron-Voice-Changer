@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
 
     assets = sorted(p for p in RELEASE.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt")
     lines = [f"{sha256(p)}  {p.name}" for p in assets]
-    (RELEASE / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (RELEASE / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     for p in assets:
         print(f"  {p.name:<42} {p.stat().st_size / 1e6:6.1f} MB")
     return 0

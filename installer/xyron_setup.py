@@ -27,7 +27,7 @@ from typing import Callable
 APP_NAME = "Xyron Voice Changer"
 APP_EXE = "Xyron Voice Changer.exe"
 PUBLISHER = "Xyron"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\XyronVoiceChanger"
 MUTEX_NAME = "Local\\Xyron.VoiceChanger.SingleInstance"
 # Yarıda kalan bir kurulumun geçici klasörü de "bizim" sayılsın diye ilk yazılan işaret dosyası.

@@ -50,6 +50,22 @@ def test_burst_reader_underrun_fades_and_grows_margin():
     assert reader.margin > 480
 
 
+def test_excess_delay_is_dropped_only_from_silence():
+    """Takılmadan sonra biriken ses atılırken konuşmanın içinden kesilmez."""
+    ring = RingBuffer(96000)
+    reader = BurstReader(ring, margin=960)
+    speech = np.linspace(0.1, 0.9, 40000, dtype=np.float32)
+    ring.write(np.concatenate((speech, np.zeros(24000, np.float32))))
+    reader._playing, played = True, []
+    for _ in range(100):
+        played.append(reader.read(480))
+        ring.write(np.zeros(480, np.float32))
+    out = np.concatenate(played)
+    heard = out[out > 0.05][:-1]              # son örnek sessizlikle ara değerlenir
+    assert np.all(np.diff(heard) > 0) and np.diff(heard).max() < 1e-4 and heard[-1] > 0.899
+    assert ring.available < 12000
+
+
 def test_scope_has_requested_length():
     ring = RingBuffer(48000)
     assert BurstReader(ring).recent(128).shape == (128,)

@@ -25,15 +25,16 @@ from .params import VoiceParams
 
 # anahtar: (etiket, parça karesi, bağlam sn). Parça büyüdükçe işlemci yükü azalır, gecikme artar.
 QUALITY_MODES: dict[str, tuple[str, int, float]] = {
-    "auto": ("Otomatik", 0, 1.0),
-    "fast": ("Hızlı", 10, 0.8),
-    "balanced": ("Dengeli", 20, 1.0),
-    "quality": ("Güvenli", 34, 1.0),
+    "auto": ("Otomatik", 0, 2.0),
+    "fast": ("Hızlı", 14, 1.0),
+    "balanced": ("Dengeli", 20, 2.0),
+    "quality": ("Güvenli", 34, 2.0),
 }
 DEFAULT_QUALITY = "auto"
-AUTO_CHUNKS = (10, 14, 18, 22, 26, 30, 34, 42, 50)
-TARGET_LOAD = 0.70      # hesap süresi / parça süresi; aşılırsa grow_chunk bir üst boya geçer
-OVERLOAD = 0.95
+AUTO_CHUNKS = (10, 12, 14, 16, 18, 20, 22, 26, 30, 34, 42, 50)
+TARGET_LOAD = 0.78      # hesap süresi / parça süresi: otomatik mod bunu aşmayan en kısa parçayı seçer
+OVERLOAD = 0.92         # canlı yük bunu aşarsa daha uzun parçaya geçilir
+CALM_STEPS = 40         # bu kadar adım (~10 sn konuşma) rahat geçerse parça kısalır
 
 CEILING_KNEE = 0.9
 CEILING_MAX = 0.98
@@ -113,6 +114,7 @@ class VoiceProcessor:
         self.bypass = False
         self.muted = False
         self.on_device_lost: Callable[[str], None] | None = None
+        self.idle = False            # son parçada konuşma yoktu
         self.load = 0.0              # neural hesap süresi / gerçek süre
         self.step_ms = 0.0
         self.in_level = 0.0
@@ -122,6 +124,9 @@ class VoiceProcessor:
         self._mute_gain = 1.0
         self._path = ""
         self._fade_in = False
+        self._next_engine: NeuralEngine | None = None   # arka planda hazırlanan yeni parça boyu
+        self._switching = False
+        self._calm = 0               # daha kısa parçanın yeteceği ardışık adım sayısı
 
     # ---------------------------------------------------------------- ağlar
     @property
@@ -147,6 +152,8 @@ class VoiceProcessor:
             self.loading = False
         with self._lock:
             self.engine, self.device, self.load_error = engine, device, ""
+            self._next_engine = None
+            self.load = self.step_ms = 0.0
             self._path = ""
 
     def _make_engine(self, networks: Networks, chunk: int, context: float) -> NeuralEngine:
@@ -159,7 +166,7 @@ class VoiceProcessor:
         if chunk:
             return chunk, context
         # Süre parça boyuyla yaklaşık doğrusal artar: iki ölçümden hepsi tahmin edilir.
-        small, large = AUTO_CHUNKS[0], AUTO_CHUNKS[3]
+        small, large = 10, 22
         t_small, t_large = (measure_step(networks, c, context) for c in (small, large))
         slope = max(0.0, (t_large - t_small) / (large - small))
         for candidate in AUTO_CHUNKS:
@@ -251,6 +258,10 @@ class VoiceProcessor:
     def _convert(self, block: np.ndarray) -> np.ndarray:
         engine = self.engine
         assert engine is not None
+        if self._next_engine is not None:
+            self._next_engine.continue_from(engine)
+            engine = self.engine = self._next_engine
+            self._next_engine, self.load, self.step_ms = None, 0.0, 0.0
         start = time.perf_counter()
         try:
             out = engine.push(block)
@@ -260,23 +271,74 @@ class VoiceProcessor:
             if self.on_device_lost:
                 self.on_device_lost(str(exc))
             return np.zeros_like(block)
-        if out.size:
-            elapsed = time.perf_counter() - start
-            self.step_ms += 0.2 * (elapsed * 1000.0 - self.step_ms)
-            self.load += 0.2 * (elapsed * SAMPLE_RATE / out.size - self.load)
+        self.idle = engine.idle
+        if out.size and not engine.idle:      # sessizlikte ağlar çalışmaz, süre sayılmaz
+            step = (time.perf_counter() - start) * engine.chunk * FRAME / out.size
+            self.step_ms += (0.2 if self.step_ms else 1.0) * (step * 1000.0 - self.step_ms)
+            self.load += 0.2 * (step * 100.0 / engine.chunk - self.load)
+            self._adapt(engine)
         return out
 
+    @property
+    def idle_hold(self) -> float:
+        """Konuşma yokken sonucun bekletileceği süre (sn): parça konuşurkenkiyle aynı anda çıkar.
+
+        Yoksa cümle başında parça hesap süresi kadar geç kalır, çalma tamponu boşalırdı.
+        """
+        engine = self.engine
+        if engine is None or not self.neural_active or not self.idle:
+            return 0.0
+        return min(self.step_ms * 0.001, engine.chunk * 0.008)
+
+    def _adapt(self, engine: NeuralEngine) -> None:
+        """Otomatik modda parça boyunu canlı yüke uydurur: zorlanınca hemen uzatır, bilgisayar
+        rahatlayınca (ör. açılış yoğunluğu, kapanan oyun) gecikmeyi geri düşürür."""
+        if self.quality != "auto" or self._switching:
+            return
+        if self.load > OVERLOAD:
+            self.grow_chunk()
+            return
+        shorter = self._chunk_for(engine, TARGET_LOAD - 0.04, AUTO_CHUNKS[0])
+        self._calm = self._calm + 1 if shorter < engine.chunk else min(self._calm, 0)
+        if self._calm >= CALM_STEPS:
+            self._calm = 0
+            self._switch_chunk(engine, shorter)
+
+    def _chunk_for(self, engine: NeuralEngine, load: float, shortest: int) -> int:
+        """Ölçülen süreye göre yükü `load` altında tutan en kısa parça."""
+        for chunk in AUTO_CHUNKS:      # parça iki katına çıkınca süre ~%25 uzar
+            step = self.step_ms * (0.75 + 0.25 * chunk / engine.chunk)
+            if chunk >= shortest and step <= load * chunk * 10:
+                return chunk
+        return AUTO_CHUNKS[-1]
+
     def grow_chunk(self) -> bool:
-        """Bilgisayar yetişemiyorsa (ör. ağır oyun) otomatik modda bir üst parça boyuna geçer."""
-        with self._lock:
-            engine = self.engine
-            if self.quality != "auto" or engine is None or engine.chunk >= AUTO_CHUNKS[-1]:
-                return False
-            larger = next(c for c in AUTO_CHUNKS if c > engine.chunk)
-            self.engine = self._make_engine(engine.net, larger, 1.0)
-            self.load = 0.0
-            self._fade_in = True
-            return True
+        """Bilgisayar yetişemiyorsa (ör. ağır oyun) otomatik modda daha uzun parçaya geçer."""
+        engine = self.engine
+        if (self.quality != "auto" or engine is None or self._switching
+                or engine.chunk >= AUTO_CHUNKS[-1]):
+            return False
+        self._calm = -5 * CALM_STEPS      # yük yeniden artabilir: kısaltmak için acele etme
+        self._switch_chunk(engine, self._chunk_for(engine, 0.85, engine.chunk + 1))
+        return True
+
+    def _switch_chunk(self, engine: NeuralEngine, chunk: int) -> None:
+        """Yeni motoru arka planda hazırlar; ses o sırada eskisiyle sürer, hiçbir şey atılmaz."""
+        self._switching = True
+        threading.Thread(target=self._prepare, args=(engine, chunk),
+                         name="xyrox-chunk", daemon=True).start()
+
+    def _prepare(self, current: NeuralEngine, chunk: int) -> None:
+        try:
+            engine = self._make_engine(Networks(self.folder, self.device), chunk,
+                                       QUALITY_MODES["auto"][2])
+            with self._lock:
+                if self.engine is current:     # bu arada kullanıcı modu değiştirmediyse
+                    self._next_engine = engine
+        except ModelError:
+            pass                               # eldeki motorla devam
+        finally:
+            self._switching = False
 
 
 def measure_step(networks: Networks, chunk: int, context: float) -> float:

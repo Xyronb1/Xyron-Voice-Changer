@@ -1,11 +1,15 @@
+import time
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from conftest import SR, run_blocks, speech_like
 
 from xyrox_voice.effects import OUTPUT_CEILING_DB, EffectChain, PeakLimiter
+from xyrox_voice.neural import Networks
 from xyrox_voice.params import VoiceParams
 from xyrox_voice.presets import BUILTIN_PRESETS
-from xyrox_voice.processor import CEILING_MAX, VoiceProcessor, models_dir, soft_ceiling
+from xyrox_voice.processor import CALM_STEPS, CEILING_MAX, VoiceProcessor, models_dir, soft_ceiling
 
 needs_models = pytest.mark.skipif(not (models_dir() / "generator.onnx").is_file(),
                                   reason="models are not exported (tools/export_models.py)")
@@ -83,3 +87,53 @@ def test_unknown_quality_is_ignored():
     proc.set_quality("fast")
     proc.set_quality("yok")
     assert proc.quality == "fast"
+
+
+@needs_models
+def test_overload_switches_to_a_longer_chunk_without_losing_audio():
+    proc = VoiceProcessor("auto")
+    networks = Networks(models_dir(), threads=4)
+    proc.engine = proc._make_engine(networks, 10, 1.0)
+    proc.set_params(VoiceParams(voice="dogal_kadin"))
+    audio = speech_like(130.0, 4.0)
+    proc.process(audio[:4800])
+    proc.step_ms = 150.0                      # 100 ms'lik parça 150 ms sürüyor
+    assert proc.grow_chunk() and not proc.grow_chunk()
+    deadline = time.monotonic() + 30
+    while proc._next_engine is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    out = proc.process(audio[4800:])
+    assert proc.engine.chunk == 26            # %85 yükün altına indiren ilk boy
+    assert out.size + proc.engine._pending.size == audio.size - 4800
+
+
+@needs_models
+def test_chunk_shrinks_back_once_the_computer_is_free(monkeypatch):
+    proc = VoiceProcessor("auto")
+    proc.engine = proc._make_engine(Networks(models_dir(), threads=4), 42, 2.0)
+    engine, picked = proc.engine, []
+    monkeypatch.setattr(proc, "_switch_chunk", lambda _engine, chunk: picked.append(chunk))
+    proc.load, proc.step_ms = 0.4, 160.0
+    for _ in range(CALM_STEPS - 1):
+        proc._adapt(engine)
+    assert not picked
+    proc._adapt(engine)
+    assert picked == [20]                      # 139 ms / 200 ms
+    proc.grow_chunk()                          # yeni zorlandıysa hemen geri kısalmaz
+    picked.clear()
+    for _ in range(3 * CALM_STEPS):
+        proc._adapt(engine)
+    assert not picked
+
+
+def test_idle_hold_never_exceeds_the_chunk():
+    proc = VoiceProcessor()
+    assert proc.idle_hold == 0.0
+    proc.engine = SimpleNamespace(chunk=20)
+    proc.params = VoiceParams(voice="dogal_kadin")
+    proc.idle, proc.step_ms = True, 120.0
+    assert proc.idle_hold == pytest.approx(0.12)
+    proc.step_ms = 900.0
+    assert proc.idle_hold == pytest.approx(0.16)
+    proc.idle = False
+    assert proc.idle_hold == 0.0

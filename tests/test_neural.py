@@ -131,6 +131,47 @@ def test_no_clicks_at_chunk_seams(networks):
 
 
 @needs_models
+def test_generator_sees_two_seconds_of_real_history(networks, monkeypatch):
+    """Geçmiş kısalınca kelimeler bozuluyordu: saklanan içerik ağa eksiksiz ve sırayla gitmeli."""
+    engine = NeuralEngine(networks, chunk=20)
+    engine.set_params(NeuralParams(voice="dogal_kadin"))
+    seen, real = [], networks.generate
+    monkeypatch.setattr(networks, "generate",
+                        lambda **kw: seen.append(kw["phone"][0].copy()) or real(**kw))
+    engine.push(speech_like(130.0, 3.2))
+    assert seen[-1].shape[0] >= neural.HISTORY
+    settled = seen[-1].shape[0] - engine.live - 20       # iki adımda da kesinleşmiş kareler
+    np.testing.assert_array_equal(seen[-1][:settled], seen[-2][20:20 + settled])
+
+
+@needs_models
+@pytest.mark.parametrize("voice,chunks", [("dogal_kadin", (16, 26)), ("genc_kadin", (16, 26)),
+                                          ("genc_kadin", (34, 18))])
+def test_switching_chunk_length_keeps_the_speech(networks, voice, chunks):
+    audio = speech_like(130.0, 3.0)
+    old = NeuralEngine(networks, chunk=chunks[0])
+    old.set_params(NeuralParams(voice=voice))
+    half = SR * 3 // 2 + 777
+    first = old.push(audio[:half])
+    new = NeuralEngine(networks, chunk=chunks[1])
+    new.continue_from(old)
+    second = new.push(audio[half:])
+    whole = np.concatenate((first, second))
+    assert whole.size + new._pending.size == audio.size        # tek örnek bile kaybolmaz
+    control = NeuralEngine(networks, chunk=chunks[0])
+    control.set_params(NeuralParams(voice=voice))
+    steady = control.push(audio)
+    n = min(whole.size, steady.size) // FRAME
+    level, usual = (np.sqrt(np.mean(x[:n * FRAME].reshape(-1, FRAME) ** 2, axis=1))
+                    for x in (whole, steady))
+    seam = first.size // FRAME
+    for i in range(seam - 5, seam + 30):       # geçişsiz akışta ses olan yerde boşluk oluşmaz
+        assert level[i - 1:i + 2].max() > 0.3 * usual[i - 3:i + 4].min()
+    jump = np.abs(np.diff(whole, 2))
+    assert jump[first.size - 480:first.size + 960].max() < 3 * np.percentile(jump, 99.9)
+
+
+@needs_models
 def test_silence_stays_silent_and_skips_the_networks(networks, monkeypatch):
     engine = NeuralEngine(networks, chunk=20)
     engine.set_params(NeuralParams(voice="dogal_kadin"))

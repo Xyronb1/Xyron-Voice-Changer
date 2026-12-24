@@ -67,15 +67,24 @@ class RingBuffer:
     def read(self, n: int) -> np.ndarray:
         """En fazla n örnek okur (mevcut kadar)."""
         with self._lock:
-            n = min(int(n), self._count)
-            out = np.empty(n, dtype=np.float32)
-            first = min(n, self.capacity - self._read)
-            out[:first] = self._buf[self._read:self._read + first]
-            if first < n:
-                out[first:] = self._buf[:n - first]
-            self._read = (self._read + n) % self.capacity
-            self._count -= n
+            out = self._front(n)
+            self._read = (self._read + out.size) % self.capacity
+            self._count -= out.size
             return out
+
+    def peek(self, n: int) -> np.ndarray:
+        """Sıradaki en fazla n örneği tampondan çıkarmadan verir."""
+        with self._lock:
+            return self._front(n)
+
+    def _front(self, n: int) -> np.ndarray:
+        n = min(int(n), self._count)
+        out = np.empty(n, dtype=np.float32)
+        first = min(n, self.capacity - self._read)
+        out[:first] = self._buf[self._read:self._read + first]
+        if first < n:
+            out[first:] = self._buf[:n - first]
+        return out
 
     def discard(self, n: int) -> None:
         with self._lock:
@@ -93,6 +102,7 @@ class BurstReader:
     """
 
     FADE = 96
+    QUIET = 0.004                      # -48 dBFS: bunun altı duyulmadan atlanabilir
     WINDOW = SAMPLE_RATE // 2          # en düşük doluluk bu süre boyunca izlenir
 
     def __init__(self, ring: RingBuffer, margin: int = 960) -> None:
@@ -115,6 +125,7 @@ class BurstReader:
         self._rate = 1.0
         self._low = 10 ** 9
         self._seen = 0
+        self._excess = 0
         self.level = 0.0
 
     @property
@@ -153,6 +164,8 @@ class BurstReader:
         self._playing = self._start(n)
         if not self._playing:
             return np.zeros(n, dtype=np.float32)
+        if self._excess > 0:
+            self._skip_silence(n)
         self._acc += n * self._rate
         need = int(self._acc)
         avail = self.ring.available
@@ -177,10 +190,18 @@ class BurstReader:
             return
         margin = max(self.margin, n)
         if self._low > 3 * margin + 2400:      # uzun takılmadan kalan birikme: gecikmeyi at
-            self.ring.discard(self._low - margin)
+            self._excess = self._low - margin
         error = (self._low - margin) / margin
         self._rate = 1.0 + max(-0.005, min(0.005, 0.004 * error))
         self._low, self._seen = 10 ** 9, 0
+
+    def _skip_silence(self, n: int) -> None:
+        """Birikmiş gecikmeyi atar ama sadece sessiz yerden: konuşmanın içinden asla kesmez."""
+        while self._excess > 0 and self.ring.available > self.margin + 2 * n:
+            if float(np.max(np.abs(self.ring.peek(n)))) > self.QUIET:
+                return
+            self.ring.discard(n)
+            self._excess -= n
 
     def _underrun(self, n: int, avail: int) -> np.ndarray:
         self.underruns += 1
@@ -191,7 +212,7 @@ class BurstReader:
             out[:data.size] = data
             out[data.size - fade:data.size] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
         self._playing = False
-        self._hold = 0
+        self._hold = self._excess = 0
         self.margin = min(self.max_margin, int(self.margin * 1.3) + 128)
         return out
 
@@ -348,15 +369,12 @@ class AudioRouter:
         return callback
 
     def _worker_loop(self) -> None:
-        overloaded = 0
         while self._running:
             self._event.wait(0.05)
             self._event.clear()
             while self._running and self._in_ring.available >= self.CHUNK:
                 if self._drop_backlog():
-                    overloaded += 1
-                    if overloaded >= 2 and self.processor.grow_chunk():
-                        overloaded = 0
+                    self.processor.grow_chunk()
                 block = self._in_ring.read(min(self._in_ring.available, 4 * self.CHUNK))
                 try:
                     out = self.processor.process(block)
@@ -365,6 +383,8 @@ class AudioRouter:
                     if self.on_error:
                         self.on_error(tr("İşleme hatası: {error}").format(error=exc))
                 if out.size:
+                    if self._in_ring.available < self.processor.burst_samples // 4:
+                        time.sleep(self.processor.idle_hold)
                     self._deliver(out)
 
     def _drop_backlog(self) -> bool:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,10 +29,12 @@ PITCH_HOP = 256             # perde ağının adımı (16 kHz)
 F0_MIN, F0_MAX = 55.0, 1000.0
 VOICED_THRESHOLD = 0.5
 FADE = 4                    # parçalar arası çapraz geçiş (kare)
-MARGIN_LEFT, MARGIN_RIGHT = 3, 5   # üretici ağın kenar etkisi için atılan kareler
+MARGIN_LEFT, MARGIN_RIGHT = 8, 5   # üretici ağın kenar etkisi için atılan kareler
+DROP_LEFT, DROP_RIGHT = 7, 4       # bunların ağın kendi içinde, ilk katmandan sonra attıkları
 HIDDEN_CHANNELS = 192
-RECENT_CONTEXT = 40         # üretici ağın dikkat katmanlarına verilen geçmiş (kare)
-FLOW_CONTEXT = 24           # akış katmanlarının geriye baktığı kare sayısı
+PITCH_CONTEXT = 35          # perde ağının geriye baktığı kare sayısı
+HISTORY = 200               # üretici ağın dikkat katmanlarına verilen geçmiş (kare); kısalırsa kelimeler bozulur
+FLOW_CONTEXT = 19           # akış katmanlarının geriye baktığı kare sayısı
 LATENT_NOISE = 0.35         # düşükse daha temiz, yüksekse daha pürüzlü ses
 LOUD_FRAME = 0.26           # üretilen sesin bu RMS üstü bastırılır
 DEFAULT_SPEAKER_F0 = 125.0
@@ -229,11 +232,12 @@ class Networks:
         self.threads = threads or default_threads()
         self.speakers = np.load(folder / "speakers.npy").astype(np.float32)
         self.primer = np.load(folder / "primer.npy").astype(np.float32) / 32768.0
-        self._pitch = self._open("pitch.onnx", {}, force_cpu=True)
+        self._pitch = self._open("pitch.onnx", {}, device="cpu", threads=1)
         self._content = self._generator = None
+        self._helper = ThreadPoolExecutor(1, thread_name_prefix="xyrox-pitch")
         self._shape: tuple[int, ...] = ()
 
-    def _open(self, name: str, dims: dict[str, int], force_cpu: bool = False):
+    def _open(self, name: str, dims: dict[str, int], device: str = "", threads: int = 0):
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.log_severity_level = 3
@@ -242,12 +246,12 @@ class Networks:
         for key, value in dims.items():
             options.add_free_dimension_override_by_name(key, value)
         providers: list = ["CPUExecutionProvider"]
-        if self.device == "gpu" and not force_cpu:
+        if (device or self.device) == "gpu":
             options.enable_mem_pattern = False
             options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
             providers.insert(0, ("DmlExecutionProvider", {
                 "performance_preference": "high_performance", "device_filter": "gpu"}))
-        options.intra_op_num_threads = 1 if force_cpu else self.threads
+        options.intra_op_num_threads = threads or self.threads
         try:
             return ort.InferenceSession(str(self.folder / name), options, providers=providers)
         except Exception as exc:
@@ -259,8 +263,9 @@ class Networks:
         if shape == self._shape:
             return
         if self._content is None or not self._shape or self._shape[0] != content_frames:
-            self._content = self._open("content.onnx",
-                                       {"N": content_frames * 320 + 80, "P": content_frames})
+            # 8 bitlik ağ işlemci içindir; ekran kartı seçiliyken de orada çalışır.
+            self._content = self._open("content.onnx", {
+                "N": content_frames * 320 + 80, "P": content_frames}, device="cpu")
         self._generator = self._open("generator.onnx", {"T": total, "F": flow, "S": decode * FRAME})
         self._shape = shape
 
@@ -272,6 +277,9 @@ class Networks:
             "audio": audio16[None], "fmin": np.array(F0_MIN, np.float32),
             "fmax": np.array(F0_MAX, np.float32)}, ["pitch", "confidence"])
         return hz[0], confidence[0]
+
+    def pitch_soon(self, audio16: np.ndarray) -> Future[tuple[np.ndarray, np.ndarray]]:
+        return self._helper.submit(self.pitch, audio16)
 
     def generate(self, **inputs: np.ndarray) -> np.ndarray:
         return self._run(self._generator, inputs)[0, 0]
@@ -297,10 +305,16 @@ def default_threads() -> int:
     return max(2, min(8, (os.cpu_count() or 4) // 2))
 
 
+def _tail_index(size: int, old_size: int, step: float) -> np.ndarray:
+    """Sonları aynı ana denk gelen iki dizide, yeninin her karesinin eskideki yeri."""
+    back = (np.arange(size) - size + 0.5) * step
+    return np.clip(old_size + back, 0, old_size - 1).astype(int)
+
+
 class NeuralEngine:
     """48 kHz mono akış. `push` hazır olan kadar örnek döndürür (parça dolana dek boş)."""
 
-    def __init__(self, networks: Networks, chunk: int = 20, context: float = 1.0,
+    def __init__(self, networks: Networks, chunk: int = 20, context: float = 2.0,
                  speaker_f0: float = DEFAULT_SPEAKER_F0, seed: int = 7) -> None:
         if chunk < 8 or chunk % 2:
             raise ValueError("chunk must be an even number of frames, at least 8")
@@ -309,8 +323,10 @@ class NeuralEngine:
         self.params = NeuralParams()
         self.speaker = SpeakerPitch(speaker_f0)
         self._rng = np.random.default_rng(seed)
-        total = chunk + FADE + MARGIN_RIGHT + MARGIN_LEFT + RECENT_CONTEXT
-        self.window = total + total % 2                     # canlı giriş kareleri (10 ms)
+        self.live = chunk + FADE + MARGIN_RIGHT + MARGIN_LEFT
+        self.live += self.live % 2                          # içeriği her adımda yenilenen kareler
+        self.window = self.live + PITCH_CONTEXT + PITCH_CONTEXT % 2   # canlı giriş kareleri (10 ms)
+        self.past = self.live + HISTORY                     # üretici ağın gördüğü kareler
         self.memory = 2 * int(round(context * 50))          # önceki konuşmadan hatırlanan kareler
         self.scale = chunk                        # parça başına üretilen kare (= chunk * size)
         self._pending = np.zeros(0, dtype=np.float32)
@@ -332,7 +348,8 @@ class NeuralEngine:
         self._audio16 = np.zeros(self.window * FRAME16 + 80, dtype=np.float32)
         # Son konuşma: sessizlikten sonraki ilk kelimede ağın dayanacağı bağlam. Uygulama yeni
         # açıldıysa yerleşik (sentetik) örnekle başlar, konuşuldukça kullanıcının sesiyle dolar.
-        self._speech = self.net.primer[-self.memory * FRAME16:].copy()
+        need = self.memory * FRAME16
+        self._speech = np.tile(self.net.primer, math.ceil(need / self.net.primer.size))[-need:]
         self._gate = SpeechGate()
         self._active = np.zeros(self.window, dtype=bool)
         self._level = np.zeros(self.window)
@@ -340,15 +357,46 @@ class NeuralEngine:
         self._gain = 0.0
         self._ratio: float | None = None
         self._whisperer = Whisperer()
+        self._phone: np.ndarray | None = None      # geçmişin içeriği: yeniden hesaplanmaz, saklanır
+        self._f0 = np.zeros(0)
+        self.idle = True          # son adımda konuşma yoktu, ağlar çalışmadı
         self._setup_scale(self.scale)
+
+    def continue_from(self, old: NeuralEngine) -> None:
+        """Başka parça boylu motorun kaldığı yerden sürer: geçiş sırasında kelime kaybolmaz."""
+        self.params, self.speaker = old.params, old.speaker
+        self._setup_scale(self._wanted_scale())
+        for name in ("_pending", "_decimator", "_gate", "_whisperer", "_vibrato_phase", "_phase",
+                     "_gain", "_ratio", "_tail", "idle"):
+            setattr(self, name, getattr(old, name))
+        for name in ("_audio16", "_active", "_level", "_speech", "_source"):   # sonları aynı an
+            mine, theirs = getattr(self, name), getattr(old, name)
+            n = min(mine.size, theirs.size)
+            mine[mine.size - n:] = theirs[theirs.size - n:]
+        if self.live < old.live:      # iki canlı bölümün farkı da konuşma belleğine girer
+            between = slice(old.window - old.live, old.window - self.live)
+            frames = old._audio16[80:].reshape(-1, FRAME16)[between]
+            spoken = frames[old._open_frames()[between]].reshape(-1)
+            self._speech = np.concatenate((self._speech, spoken))[-self.memory * FRAME16:]
+        at = _tail_index(self.gen_total, old.gen_total, old.scale / old.chunk
+                         * self.chunk / self.scale)
+        self._f0 = old._f0[at] * (old.scale / old.chunk * self.chunk / self.scale)
+        if old._phone is not None:
+            self._phone = old._phone[_tail_index(self.past // 2, old.past // 2, 1.0)]
+        if self._resampler is not None and old._resampler is not None:
+            self._resampler._hist = old._resampler._hist
 
     def _setup_scale(self, scale: int) -> None:
         """Beden ölçeği değişince üretici tarafın tamponlarını yeni zaman ölçeğine kurar."""
+        old_f0, old_scale = self._f0, self.scale
         self.scale = scale
-        self.gen_total = math.ceil(self.window * scale / self.chunk)
+        self.gen_total = math.ceil(self.past * scale / self.chunk)
         self.decode = scale + FADE + MARGIN_LEFT + MARGIN_RIGHT
         self.flow = min(self.gen_total, self.decode + FLOW_CONTEXT)
         self._f0 = np.zeros(self.gen_total)
+        if old_f0.size:       # perde geçmişi yeni zaman ölçeğine taşınır, içerikle eşleşmesi bozulmaz
+            self._f0 = old_f0[_tail_index(self.gen_total, old_f0.size, old_scale / scale)]
+            self._f0 = self._f0 * (old_scale / scale)
         self._phase = 0.0
         self._source = np.zeros(self.decode * FRAME)
         self._noise = self._rng.standard_normal((HIDDEN_CHANNELS, self.flow)).astype(np.float32)
@@ -356,7 +404,7 @@ class NeuralEngine:
         divisor = math.gcd(self.chunk, scale)
         self._resampler = (None if scale == self.chunk else
                            RatioResampler(self.chunk // divisor, scale // divisor))
-        self.net.prepare((self.window + self.memory) // 2, self.gen_total, self.flow, self.decode)
+        self.net.prepare((self.live + self.memory) // 2, self.gen_total, self.flow, self.decode)
 
     # ------------------------------------------------------------------ akış
     def push(self, block: np.ndarray) -> np.ndarray:
@@ -368,11 +416,13 @@ class NeuralEngine:
             self._pending = self._pending[need:]
         return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
 
+    def _wanted_scale(self) -> int:
+        size = VOICES[self.params.voice].size * (1.0 + self.params.size)
+        return max(8, int(round(self.chunk * min(1.6, max(0.6, size)))))
+
     def _step(self, block: np.ndarray) -> np.ndarray:
-        p = self.params
-        voice = VOICES[p.voice]
-        size = min(1.6, max(0.6, voice.size * (1.0 + p.size)))
-        scale = max(8, int(round(self.chunk * size)))
+        voice = VOICES[self.params.voice]
+        scale = self._wanted_scale()
         if scale != self.scale:
             self._setup_scale(scale)
 
@@ -380,17 +430,20 @@ class NeuralEngine:
         self._remember_speech(fresh.size)
         self._audio16 = np.concatenate((self._audio16[fresh.size:], fresh))
         frames = fresh.reshape(self.chunk, FRAME16)
-        self._active = np.concatenate((self._active[self.chunk:], self._gate.push(frames, p.clean)))
+        self._active = np.concatenate((self._active[self.chunk:], self._gate.push(frames, self.params.clean)))
         self._level = np.concatenate((self._level[self.chunk:],
                                       np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))))
-        if not self._active.any():
+        self.idle = not self._active.any()
+        if self.idle:
             return self._silent_step()
 
-        log_f0, voiced = self._measure_pitch()
+        pitch = self.net.pitch_soon(self._audio16)      # içerik ağıyla aynı anda hesaplanır
+        phone = self._update_content()
+        log_f0, voiced = self._read_pitch(*pitch.result())
         self._advance_source(voice, log_f0, voiced)
-        audio = self._generate(voice)
+        audio = self._generate(voice, phone)
 
-        start = MARGIN_LEFT * FRAME
+        start = (MARGIN_LEFT - DROP_LEFT) * FRAME
         piece = audio[start:start + (scale + FADE) * FRAME].astype(np.float64)
         fade = FADE * FRAME
         ramp = np.sin(np.linspace(0, math.pi / 2, fade, endpoint=False)) ** 2
@@ -406,8 +459,10 @@ class NeuralEngine:
         return self._whisperer.process(out) if self.params.whisper >= 0.5 else out
 
     def _silent_step(self) -> np.ndarray:
-        """Konuşma yok: ağları hiç çalıştırma (işlemci boşta kalır), zamanı ilerlet."""
-        self._f0 = np.concatenate((self._f0[self.scale:], np.zeros(self.scale)))
+        """Konuşma yok: ağları hiç çalıştırma (işlemci boşta kalır), zamanı ilerlet.
+
+        İçerik ve perde geçmişi durur: aradan sonraki ilk kelime önceki konuşmaya dayanır.
+        """
         self._source = np.zeros_like(self._source)
         body = self._tail * np.linspace(1.0, 0.0, self._tail.size)
         padded = np.zeros(self.scale * FRAME)
@@ -418,9 +473,8 @@ class NeuralEngine:
         return self._finish(padded)
 
     # ------------------------------------------------------------------ perde
-    def _measure_pitch(self) -> tuple[np.ndarray, np.ndarray]:
+    def _read_pitch(self, hz: np.ndarray, confidence: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Penceredeki her 10 ms kare için log perde ve sesli/sessiz kararı."""
-        hz, confidence = self.net.pitch(self._audio16)
         times = np.arange(hz.size) * PITCH_HOP / 16000.0
         grid = (np.arange(self.window) + 0.5) * 0.01
         good = confidence >= VOICED_THRESHOLD
@@ -484,26 +538,36 @@ class NeuralEngine:
         return np.lib.stride_tricks.sliding_window_view(padded, pre + 1).any(axis=1)
 
     def _remember_speech(self, leaving: int) -> None:
-        """Pencereden çıkmak üzere olan konuşma karelerini belleğe ekler (sessizlik eklenmez)."""
-        frames = self._audio16[:leaving].reshape(-1, FRAME16)
-        spoken = frames[self._open_frames()[:frames.shape[0]]].reshape(-1)
+        """Canlı bölümden çıkmak üzere olan konuşma karelerini belleğe ekler (sessizlik eklenmez)."""
+        first = self.window - self.live
+        frames = self._audio16[first * FRAME16:][:leaving].reshape(-1, FRAME16)
+        spoken = frames[self._open_frames()[first:first + frames.shape[0]]].reshape(-1)
         if spoken.size:
             self._speech = np.concatenate((self._speech, spoken))[-self.memory * FRAME16:]
 
     def _speech_only(self) -> np.ndarray:
-        """Canlı pencere, konuşma araları sıfırlanmış. Ağ sesi pencere istatistiğiyle ölçekler;
+        """Önceki konuşma + canlı bölüm, konuşma araları sıfırlanmış. Ağ sesi pencere istatistiğiyle ölçekler;
         aradaki mikrofon gürültüsü bu ölçeği bozup kelimeleri bulanıklaştırıyordu."""
-        mask = self._open_frames().astype(np.float32)
-        x = np.arange(self._audio16.size) / FRAME16 - 0.5
-        live = self._audio16 * np.interp(x, np.arange(mask.size), mask).astype(np.float32)
+        mask = self._open_frames()[-self.live:].astype(np.float32)
+        audio = self._audio16[-(self.live * FRAME16 + 80):]
+        x = np.arange(audio.size) / FRAME16 - 0.5
+        live = audio * np.interp(x, np.arange(mask.size), mask).astype(np.float32)
         return np.concatenate((self._speech, live))
 
-    def _generate(self, voice: Voice) -> np.ndarray:
-        phone = self.net.content(self._speech_only())[:, self.memory // 2:]
+    def _update_content(self) -> np.ndarray:
+        """Canlı bölümün içeriğini hesaplar, öncesini saklanan geçmişten verir ([past / 2, 768])."""
+        fresh = self.net.content(self._speech_only())[0, self.memory // 2:]
+        if self._phone is None:
+            self._phone = np.repeat(fresh[:1], self.past // 2, axis=0)
+        self._phone = np.concatenate((self._phone[self.chunk // 2:], fresh[:self.chunk // 2]))
+        self._phone[-fresh.shape[0]:] = fresh
+        return self._phone
+
+    def _generate(self, voice: Voice, phone: np.ndarray) -> np.ndarray:
         pos = (np.arange(self.gen_total) - self.gen_total + 0.5) * self.chunk / self.scale
-        idx = np.clip((self.window + pos) / 2.0, 0, phone.shape[1] - 1).astype(int)
+        idx = np.clip((self.past + pos) / 2.0, 0, phone.shape[0] - 1).astype(int)
         return self.net.generate(
-            phone=phone[:, idx], pitch=coarse_pitch(self._f0)[None],
+            phone=phone[None, idx], pitch=coarse_pitch(self._f0)[None],
             noise=LATENT_NOISE * self._noise[None],
             source=self._source[None, None].astype(np.float32),
             voice=self.identity(voice).reshape(1, -1, 1))

@@ -89,12 +89,13 @@ In every app the rule is the same: **use `CABLE Output (VB-Audio Virtual Cable)`
 ## Delay
 
 A new voice has to be computed, so it arrives later than your own. In *Automatic* mode the app measures your
-computer and picks the shortest delay it can sustain; if it falls behind it moves to a longer one by itself.
+computer and picks the shortest delay it can sustain; if it falls behind it moves to a longer one, and
+back to a shorter one once the computer is free again.
 
 | Measured on a Core i7-13650HX laptop, processor only | Total delay |
 |---|---|
-| Converted voices, everyday programs open | about 0.6 s |
-| Converted voices, computer under heavy load | up to 1 s |
+| Converted voices, everyday programs open | about 0.5 s |
+| Converted voices, a game running (Counter-Strike 2) | about 0.6 s |
 | *My Own Voice*, no conversion | about 0.1 s |
 
 *My Own Voice* and *Raw voice* skip the networks. *Fast*, *Balanced* and *Safe* under

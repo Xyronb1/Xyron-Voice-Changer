@@ -19,6 +19,12 @@ def make_payload(path: Path, files: dict[str, str]) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def program_is_closed(monkeypatch):
+    """Testler, bilgisayarda o sırada açık olan gerçek programdan etkilenmesin."""
+    monkeypatch.setattr(setup, "app_is_running", lambda: False)
+
+
 @pytest.fixture
 def payload(tmp_path):
     return make_payload(tmp_path / "app.zip", {setup.APP_EXE: "exe-v2", "_internal/lib.dll": "dll"})
@@ -40,6 +46,14 @@ def test_fresh_install(payload, tmp_path):
     assert (target / "_internal" / "lib.dll").is_file()
     assert "Remove-Item" in (target / "uninstall.ps1").read_text(encoding="utf-8-sig")
     assert not target.with_name(target.name + ".new").exists()
+
+
+def test_refuses_while_the_program_is_running(payload, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup, "app_is_running", lambda: True)
+    target = tmp_path / setup.APP_NAME
+    assert silent(payload, target) == 1
+    assert not (target / setup.APP_EXE).exists()
+    assert "choose Quit" in capsys.readouterr().err
 
 
 def test_upgrade_replaces_old_files(payload, tmp_path):

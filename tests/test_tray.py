@@ -65,8 +65,9 @@ def test_show_reports_failure(icon):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 penceresi")
-def test_real_window_receives_the_open_request():
+def test_real_window_receives_the_open_request(monkeypatch):
     import threading
+    monkeypatch.setattr(tray, "WINDOW_CLASS", "XyronVoiceChangerTrayTest")      # açık programa gitmesin
     opened = threading.Event()
     item = tray.TrayIcon("Xyron test", lambda name, _point: name == "open" and opened.set())
     item.start()

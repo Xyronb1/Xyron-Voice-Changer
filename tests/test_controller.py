@@ -85,7 +85,7 @@ def test_own_voice_starts_and_stops(app):
 
 
 def test_edit_save_reload_and_delete_own_voice(app, tmp_path):
-    app.do_select("m_deep")
+    app.do_select("m_clean")          # ağ gerektirmeyen ses
     assert app.do_param("pitch", 3)["modified"]
     state = app.do_save_preset("  Benim  ")
     assert state["active"] == "u_benim" and not state["modified"]
@@ -101,7 +101,7 @@ def test_builtin_voice_cannot_be_deleted(app):
 
 
 def test_unsaved_changes_survive_restart(app, tmp_path):
-    app.do_select("m_deep")
+    app.do_select("m_clean")          # ağ gerektirmeyen ses
     app.do_param("bass", 5)
     app.close()
     again = Controller("tr", tmp_path, FakeRouter)
@@ -161,3 +161,20 @@ def test_crash_during_gpu_use_disables_it_next_time(tmp_path):
     app = Controller("tr", tmp_path, FakeRouter)
     assert app.processor.device == "cpu"
     assert AppConfig.load(tmp_path / "settings.json").device == "cpu"
+
+
+def test_hotkeys_work_while_the_page_sleeps(app):
+    """Pencere gizliyken sayfa neredeyse durur: kısayolları `pump` işler, bildirimler bekler."""
+    app.tick()
+    app.hotkeys.events.put("bypass")
+    app.pump()
+    assert app.processor.bypass
+    assert app.tick(take_events=False)["events"] == []
+    assert app.tick()["events"]
+
+
+def test_summary_follows_voice_and_state(app):
+    app.do_select("m_clean")          # ağ gerektirmeyen ses
+    assert app.summary.endswith("Kendi Sesim, Kapalı")
+    app.do_power()
+    assert app.summary.endswith("Kendi Sesim, Açık")

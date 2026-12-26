@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xyron</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="tray.css">
+</head>
+<body data-mode="">
+<section id="panel">
+  <div class="now">
+    <h1 id="name" class="script" aria-live="polite"></h1>
+    <canvas id="line" aria-hidden="true"></canvas>
+    <p id="status" role="status"></p>
+    <button id="power"><span></span></button>
+    <div class="switches">
+      <button class="toggle" data-toggle="monitor" data-t="Kendimi duy"></button>
+      <button class="toggle" data-toggle="muted" data-t="Sustur"></button>
+      <button class="toggle" data-toggle="bypass" data-t="Ham ses"></button>
+    </div>
+  </div>
+  <nav id="list"><i id="cursor"></i></nav>
+  <footer><button class="text" data-call="open_window" data-t="Pencereyi aç"></button></footer>
+</section>
+<nav id="menu" role="menu">
+  <button role="menuitem" data-call="open_window" data-t="Pencereyi aç"></button>
+  <button role="menuitem" data-call="quit" data-t="Çıkış yap"></button>
+</nav>
+<div id="toast" role="alert"></div>
+<script src="common.js"></script>
+<script src="tray.js"></script>
+</body>
+</html>

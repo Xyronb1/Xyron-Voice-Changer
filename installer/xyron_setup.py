@@ -27,7 +27,7 @@ from typing import Callable
 APP_NAME = "Xyron Voice Changer"
 APP_EXE = "Xyron Voice Changer.exe"
 PUBLISHER = "Xyron"
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\XyronVoiceChanger"
 MUTEX_NAME = "Local\\Xyron.VoiceChanger.SingleInstance"
 # Yarıda kalan bir kurulumun geçici klasörü de "bizim" sayılsın diye ilk yazılan işaret dosyası.
@@ -41,7 +41,7 @@ $appDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $running = Get-Process -Name 'Xyron Voice Changer' -ErrorAction SilentlyContinue |
   Where-Object { $_.Path -and $_.Path.StartsWith($appDir) }
 if ($running) {
-  [System.Windows.Forms.MessageBox]::Show('Please close Xyron Voice Changer first, then try again.',
+  [System.Windows.Forms.MessageBox]::Show('Xyron Voice Changer is still running. Right-click its icon next to the clock, choose Quit, then try again.',
     'Xyron Voice Changer', 'OK', 'Warning') | Out-Null
   exit 1
 }
@@ -264,7 +264,8 @@ def launch(target: Path) -> None:
 
 def perform_install(payload: Path, opts: Options, progress: Callable[[float, str], None]) -> None:
     if app_is_running():
-        raise SetupError("Xyron Voice Changer is running. Close it and click Install again.")
+        raise SetupError("Xyron Voice Changer is running. "
+                         "Right-click its icon next to the clock, choose Quit and click Install again.")
     progress(0.02, "Preparing")
     install_files(payload, opts.target, progress)
     if opts.start_menu:

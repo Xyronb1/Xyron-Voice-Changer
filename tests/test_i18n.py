@@ -37,8 +37,8 @@ def python_strings() -> set[str]:
 
 
 def web_strings() -> set[str]:
-    page = (PACKAGE / "web" / "index.html").read_text(encoding="utf-8")
-    script = (PACKAGE / "web" / "app.js").read_text(encoding="utf-8")
+    page, script = ("".join(f.read_text(encoding="utf-8") for f in (PACKAGE / "web").glob(kind))
+                    for kind in ("*.html", "*.js"))
     return (set(re.findall(r'data-(?:t|ph)="([^"]+)"', page))
             | set(re.findall(r'\b(?:t|fill)\("([^"]+)"', script)))
 
@@ -70,9 +70,10 @@ def test_no_leftover_translations():
     assert not sorted(set(i18n.EN) - used)
 
 
-def test_page_has_no_untranslated_text():
+@pytest.mark.parametrize("name", ["index.html", "tray.html"])
+def test_page_has_no_untranslated_text(name):
     """Sayfadaki Türkçe metin mutlaka data-t üzerinden gelir."""
-    page = (PACKAGE / "web" / "index.html").read_text(encoding="utf-8")
+    page = (PACKAGE / "web" / name).read_text(encoding="utf-8")
     body = page[page.index("<body"):]
     assert {t.strip() for t in re.findall(r">([^<>]+)<", body) if t.strip()} == set()
 

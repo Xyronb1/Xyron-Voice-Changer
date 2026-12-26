@@ -184,6 +184,7 @@ EN: dict[str, str] = {
     "Oda boyutu": "Room size",
     "Otomatik": "Automatic",
     "Parlaklık": "Brightness",
+    "Pencereyi aç": "Open window",
     "Perde": "Pitch",
     "Perdeyi geçersiz kıl (yarım ton)": "Override the pitch (semitones)",
     "Profil anahtarı (varsayılan f_natural)": "Preset key (default: f_natural)",
@@ -233,6 +234,7 @@ EN: dict[str, str] = {
     "Çift tıkla: başlangıç değerine dön": "Double-click to go back to the starting value",
     "Çocuk": "Child",
     "Çıkış": "Output",
+    "Çıkış yap": "Quit",
     "Çıkış seviyesi": "Output level",
     "Çıkış yok: VB-Cable kur ya da “Kendimi duy”u aç.":
         "No output: install VB-Cable or turn on “Hear myself”.",

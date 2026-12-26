@@ -1,0 +1,35 @@
+/* Sağ alttaki hızlı panel ve sağ tık menüsü. Yazı, çizgi ve düğmeler style.css'ten gelir.
+   Boyutlar ui.py içindeki PANEL_SIZE ve MENU_SIZE ile aynı. */
+body { display: block; border: 1px solid var(--rule); }
+body[data-mode=panel] #menu, body[data-mode=menu] #panel, body[data-mode=""] > * { display: none; }
+
+#panel { display: flex; flex-direction: column; height: 100%; }
+.now { padding: 12px 20px 16px; border-bottom: 1px solid var(--rule); }
+#name { font-size: 62px; }
+#line { height: 44px; margin-top: -14px; }
+#status { color: var(--soft); font-size: 13px; min-height: 19px; margin-top: 2px; }
+#power { width: 100%; height: 40px; margin-top: 12px; font-size: 14px; }
+.switches { display: flex; justify-content: space-between; margin-top: 14px; font-size: 13px; }
+.toggle { gap: 7px; }
+
+#list { padding-bottom: 14px; }
+#list h3 { padding: 12px 20px 3px; }
+#list .voice { padding: 4px 20px; }
+#list .drop { display: none; }
+#cursor { width: 20px; }
+footer { padding: 11px 20px 12px; border-top: 1px solid var(--rule); }
+
+/* Menü: üstünde durulan satıra ses listesindeki gibi ince bir çizgi uzanır. */
+#menu { display: grid; grid-auto-rows: 1fr; height: 100%; padding: 6px 0; }
+#menu button { position: relative; padding: 0 20px; text-align: left; color: var(--soft); outline: 0;
+  transition: color .2s, transform .45s var(--out); }
+#menu button::before { content: ""; position: absolute; left: -10px; top: 50%; width: 20px; height: 1px; background: var(--white);
+  transform: scaleX(0); transform-origin: 0 0; transition: transform .45s var(--out); }
+#menu button:hover, #menu button:focus { color: var(--white); transform: translateX(10px); }
+#menu button:hover::before, #menu button:focus::before { transform: none; }
+
+#toast { left: 0; right: 0; padding: 11px 20px; font-size: 13px; }
+
+.enter .now, .enter #list, .enter footer, .enter #menu { animation: rise .45s var(--out) both; }
+.enter #list { animation-delay: 50ms; }
+.enter footer { animation-delay: 90ms; }

@@ -9,6 +9,8 @@ from __future__ import annotations
 import ctypes
 import sys
 
+from .tray import ask_to_open
+
 MUTEX_NAME = "Local\\Xyron.VoiceChanger.SingleInstance"
 ERROR_ALREADY_EXISTS = 183
 SW_RESTORE = 9
@@ -83,7 +85,8 @@ def wait_and_focus_existing_window(title_prefix: str, timeout: float = 20.0) -> 
     import time
     deadline = time.monotonic() + timeout
     while True:
-        if focus_existing_window(title_prefix):
+        # Açık kopya pencereyi kendisi göstersin: sağ alta gizlenmişse dışarıdan bulunamaz.
+        if ask_to_open() or focus_existing_window(title_prefix):
             return True
         if time.monotonic() >= deadline:
             return False

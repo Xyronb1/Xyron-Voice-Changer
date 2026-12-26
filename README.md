@@ -22,6 +22,7 @@ Version 2 is a rewrite. Earlier versions bent your own voice up or down. This on
 - **24 live controls**, and any mix can be saved under your own name
 - Works with **Discord, OBS, games and calls** through a virtual microphone
 - **Nothing is uploaded.** No account, no telemetry, no networking code
+- **Stays next to the clock** when you close the window, with a small panel for switching voices
 - Interface in **English and Turkish**, global hotkeys, audio file conversion, command line
 
 ## Setup
@@ -176,6 +177,14 @@ Double-click a slider to return it to its starting value.
 | Effect | **Bit crush** | Off to 16 bit | Digital grit, 0 is off |
 | Output | **Output level** | -24.0 dB to +12.0 dB | Final level before the limiter |
 | Output | **Compressor** | 0% to 100% | Evens out loud and quiet parts |
+
+## Next to the clock
+
+Closing the window does not stop the program. It moves to the notification area (the **^** arrow near the clock)
+and your voice keeps working.
+
+- **Left-click** the icon: change the voice, start or stop, mute, hear yourself, raw voice.
+- **Right-click** the icon: open the window or quit.
 
 ## Hotkeys
 

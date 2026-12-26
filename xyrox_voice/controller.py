@@ -170,6 +170,16 @@ class Controller:
         self.gpu_guard.clear()
         self._save()
 
+    def save(self) -> None:
+        with self._lock:
+            self._save()
+
+    @property
+    def summary(self) -> str:
+        """Simgenin üstünde durunca görünen kısa metin."""
+        name = _(self.preset.name) if self.preset.builtin else self.preset.name
+        return f"{APP_NAME}\n{name}, {_('Açık') if self.running else _('Kapalı')}"
+
     def _save(self) -> None:
         cfg = self.cfg
         if getattr(self, "hostapi", ""):
@@ -283,15 +293,24 @@ class Controller:
                 "chosen": dict(self.chosen),
                 "has_cable": any(is_cable(d.name) for d in self.outputs)}
 
-    def tick(self) -> dict[str, Any]:
-        """Saniyede ~30 kez çağrılır: sadece hızla değişen küçük veriler."""
+    @locked
+    def pump(self) -> None:
+        """Ekrandan bağımsız işler. Pencere gizliyken sayfa yavaşladığı için Python da çağırır."""
         self._run_hotkeys()
         self._poll_test()
+        if self.running:
+            self._check_health()
+
+    def tick(self, take_events: bool = True) -> dict[str, Any]:
+        """Saniyede ~30 kez çağrılır: sadece hızla değişen küçük veriler.
+
+        Gizli pencere `take_events=False` ile çağırır, yoksa bildirimler görülmeden silinirdi.
+        """
+        self.pump()
         running = self.running
-        out: dict[str, Any] = {"revision": self._revision, "events": self._drain_events(),
+        out: dict[str, Any] = {"revision": self._revision, "events": self._drain_events() if take_events else [],
                                "running": running, "input": 0.0, "output": 0.0, "wave": []}
         if running and self.router is not None:
-            self._check_health()
             wave = self.router.scope(WAVE_POINTS)
             out.update(input=round(self.processor.in_level, 4),
                        output=round(self.router.out_level, 4),

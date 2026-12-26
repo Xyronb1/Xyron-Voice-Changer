@@ -33,7 +33,7 @@ button:disabled { opacity: .4; pointer-events: none; }
 #list .voice { display: flex; width: 100%; padding: 4px 24px; color: var(--soft); text-align: left;
   transition: color .2s, transform .45s var(--out); }
 #list .voice:hover { color: var(--white); }
-#list .voice.on { color: var(--white); font-weight: 600; transform: translateX(10px); }
+#list .voice.on { width: calc(100% - 10px); color: var(--white); font-weight: 600; transform: translateX(10px); }
 #list .voice:focus-visible { outline-offset: -2px; }
 #list .voice span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #list .drop { font-weight: 400; color: var(--faint); opacity: 0; }

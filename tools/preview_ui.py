@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from xyrox_voice import controller as controller_module  # noqa: E402
 from xyrox_voice.audio_io import Device  # noqa: E402
 from xyrox_voice.hotkeys import GlobalHotkeys  # noqa: E402
-from xyrox_voice.ui import Bridge, web_dir  # noqa: E402
+from xyrox_voice.ui import Bridge, PanelBridge, web_dir  # noqa: E402
 
 ASSUMED_DEVICE_MS = 40        # gerçek ses kartının ekleyeceği gecikme yaklaşık budur
 SHIM = """<script>window.pywebview={api:new Proxy({},{get:(_, name)=>(...args)=>
@@ -88,6 +88,19 @@ def fake_devices(_api: str) -> tuple[list[Device], list[Device]]:
              Device(2, "Headphones (USB Audio)", "Windows WASAPI", 0, 2, 48000.0)])
 
 
+class PreviewBackground:
+    """Tarayıcıda simge yok: panel hep açık sayılır, pencere işleri boşa gider."""
+
+    panel_open = True
+    open_window = quit = close_panel = None
+
+    def panel_ready(self) -> None:
+        pass
+
+    def run(self, _job: None) -> None:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
@@ -108,6 +121,7 @@ def main() -> int:
         args.lang, Path(tempfile.mkdtemp(prefix="xyron-ui-")),
         lambda processor, notify: FakeRouter(processor, notify, wave))
     bridge = Bridge(controller)
+    panel = PanelBridge(controller, PreviewBackground())
     threading.Thread(target=controller.open, daemon=True).start()
 
     class Handler(SimpleHTTPRequestHandler):
@@ -126,20 +140,23 @@ def main() -> int:
             self.wfile.write(body)
 
         def do_GET(self) -> None:
-            if self.path in ("/", "/index.html"):
-                page = (web_dir() / "index.html").read_text(encoding="utf-8")
-                page = page.replace('<script src="app.js">', SHIM + '<script src="app.js">')
+            if self.path in ("/", "/index.html", "/tray.html"):
+                name = self.path.strip("/") or "index.html"
+                page = (web_dir() / name).read_text(encoding="utf-8")
+                shim = SHIM.replace("/api/", "/panel/") if name == "tray.html" else SHIM
+                page = page.replace('<script src="common.js">', shim + '<script src="common.js">')
                 self._send(200, "text/html; charset=utf-8", page.encode())
             else:
                 super().do_GET()
 
         def do_POST(self) -> None:
             args = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            name = self.path.removeprefix("/api/")
+            kind, name = self.path.strip("/").split("/")
             try:
-                if name not in ("state", "tick", "act", "page_ready", "painted"):
+                if name not in ("state", "tick", "act", "page_ready", "painted", "panel_ready",
+                                "open_window", "dismiss", "quit"):
                     raise ValueError(f"not available in preview: {name}")
-                status, value = 200, getattr(bridge, name)(*args)
+                status, value = 200, getattr(panel if kind == "panel" else bridge, name)(*args)
             except Exception as exc:
                 status, value = 500, {"error": str(exc)}
             self._send(status, "application/json", json.dumps(value).encode())
